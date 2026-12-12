@@ -35,11 +35,17 @@ jobs:
             throw 'Unexpected app version'
           }
 
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.47.7'
-          channel: stable
-          cache: true
+      - name: إعداد Flutter 3.47.7 والتحقق من بصمة الحزمة الرسمية
+        run: |
+          $zip = "$env:RUNNER_TEMP/flutter.zip"
+          curl.exe -fSL --retry 3 -o $zip https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.47.7-stable.zip
+          if ($LASTEXITCODE -ne 0) { throw "Flutter SDK download failed" }
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'c2c875da25a1a1448d18ee4e8f398b2f6fce888b4775d8f9130538e16d826cb4') {
+            throw 'Flutter SDK checksum mismatch'
+          }
+          7z x $zip "-o$env:RUNNER_TEMP" -y -bso0 -bsp0
+          if ($LASTEXITCODE -ne 0) { throw "Flutter SDK extraction failed" }
+          "$env:RUNNER_TEMP/flutter/bin" >> $env:GITHUB_PATH
 
       - name: بناء التطبيق ومحرك HiGHS بنسخة Release
         working-directory: src
