@@ -1,0 +1,48 @@
+name: Publish verified Actions APK (v1.31.13)
+on:
+  push:
+    branches: ['codex/publish-existing-apk-v1.31.13']
+    paths: ['.github/workflows/codex-publish-existing-apk.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify the original build artifact and publish the prepared release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! gh api "repos/test-iq11/tabel/actions/artifacts/16618144750/zip" > actions.zip 2> "$RUNNER_TEMP/artifact-download.err"; then
+            printf "GitHub Actions could not download artifact 16618144750.\n" >&2
+            exit 1
+          fi
+          printf '%s  %s\n' '989554440e13c46b4fca4f1591d34135b293a317a9fa961d2862da02c37fa1b5' actions.zip | sha256sum -c -
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          from shutil import copyfileobj
+          from zipfile import ZipFile
+          with ZipFile('actions.zip') as archive:
+              apks = [entry for entry in archive.infolist() if Path(entry.filename).suffix == '.apk' and not entry.is_dir()]
+              assert len(apks) == 1
+              with archive.open(apks[0]) as source, open('Jadwali-School-v1.31.13.apk', 'wb') as output:
+                  copyfileobj(source, output)
+          PYTHON
+          printf '%s  %s\n' '031c7a9c049e2954ac3a0c439fb7dbe4eea192fd8bbe0518ff5f0882c67a5d35' 'Jadwali-School-v1.31.13.apk' | sha256sum -c -
+          gh api 'repos/test-iq11/tabel/releases/479524999' |
+            jq -e '.draft and .tag_name == "v1.31.13" and .target_commitish == "3847846996eafdd467b1d63da8d359cfd565be01"' >/dev/null
+          gh release upload 'v1.31.13' 'Jadwali-School-v1.31.13.apk' --repo 'test-iq11/tabel'
+          for attempt in 1 2 3 4 5; do
+            if gh api 'repos/test-iq11/tabel/releases/479524999' |
+              jq -e '.assets[] | select(.name == "Jadwali-School-v1.31.13.apk" and .state == "uploaded" and .size == 100304722 and .digest == "sha256:031c7a9c049e2954ac3a0c439fb7dbe4eea192fd8bbe0518ff5f0882c67a5d35")' >/dev/null; then
+              break
+            fi
+            if [[ "$attempt" == 5 ]]; then exit 1; fi
+            sleep 2
+          done
+          gh api --method PATCH 'repos/test-iq11/tabel/releases/479524999' -F draft=false -f make_latest=true |
+            jq -e 'select(.draft == false) | .html_url'
