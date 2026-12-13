@@ -1,0 +1,38 @@
+name: Publish signed Jadwali Android 1.31.14
+on:
+  push:
+    branches: [publish-jadwali-android-v1.31.14]
+    paths: [.github/workflows/publish-verified-jadwali-13114.yml]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'test-iq11/tabel'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify signed APK and release draft, then publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo='test-iq11/tabel'
+          release="repos/$repo/releases/480560987"
+          apk='Jadwali-School-v1.31.14.apk'
+          expected='adc202b898205fde191098b949b73ce19644461d93606859618537fa6a1681c0'
+          gh api "$release" | jq -e '.draft and .tag_name=="v1.31.14" and .target_commitish=="6bb37eb303943ec7b6c4d6ae6d7b9ac8d752f831" and (.assets|length)==0' > /dev/null
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$repo/contents/release/v1.31.14/$apk?ref=$GITHUB_SHA" > "$apk"
+          echo "$expected  $apk" | sha256sum -c -
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V |tail -1)"
+          "$signer" verify --print-certs "$apk" > verification.txt
+          grep -F 'certificate SHA-256 digest: 38a29fc10c38613bc73719685f1f868a2543699c74f608acddb604123fdb12ee' verification.txt
+          gh release upload v1.31.14 "$apk" --repo "$repo"
+          for i in 1 2 3 4 5; do
+            if gh api "$release" | jq -e --arg name "$apk" --arg sha "sha256:$expected" '.draft and (.assets|length)==1 and (.assets[0] | .name==$name and .state=="uploaded" and .size==101239398 and .digest==$sha)' >/dev/null; then
+              gh api -X PATCH "$release" -F draft=false -f make_latest=true --jq .html_url
+              exit 0
+            fi
+            sleep 3
+          done
+          exit 1
