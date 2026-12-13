@@ -13,6 +13,10 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 1
+          persist-credentials: false
       - name: Verify signed APK and release draft, then publish
         shell: bash
         run: |
@@ -22,7 +26,7 @@ jobs:
           apk='Jadwali-School-v1.31.14.apk'
           expected='adc202b898205fde191098b949b73ce19644461d93606859618537fa6a1681c0'
           gh api "$release" | jq -e '.draft and .tag_name=="v1.31.14" and .target_commitish=="6bb37eb303943ec7b6c4d6ae6d7b9ac8d752f831" and (.assets|length)==0' > /dev/null
-          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$repo/contents/release/v1.31.14/$apk?ref=$GITHUB_SHA" > "$apk"
+          cp "release/v1.31.14/$apk" "$apk"
           echo "$expected  $apk" | sha256sum -c -
           signer="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V |tail -1)"
           "$signer" verify --print-certs "$apk" > verification.txt
