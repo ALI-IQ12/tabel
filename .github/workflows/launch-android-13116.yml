@@ -20,13 +20,37 @@ jobs:
           echo '4aff0f4b1fbc5cd3cac846f3f456b57a78a69a7b7f4b657f33c5133e6348a53b  release/v1.31.16/Jadwali-School-v1.31.16.apk' | sha256sum -c -
           if [ ! -w /dev/kvm ]; then sudo setfacl -m u:"$USER":rw /dev/kvm; fi
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "platform-tools" "system-images;android-30;default;x86_64"
-          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n clean116 -k "system-images;android-30;default;x86_64" --device pixel
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd116"
+          mkdir -p "$ANDROID_AVD_HOME/clean116.avd"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo "path=$ANDROID_AVD_HOME/clean116.avd" > "$ANDROID_AVD_HOME/clean116.ini"
+          echo 'target=android-30' >> "$ANDROID_AVD_HOME/clean116.ini"
+          cat > "$ANDROID_AVD_HOME/clean116.avd/config.ini" <<'INI'
+          AvdId=clean116
+          avd.ini.displayname=clean116
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          hw.cpu.ncore=2
+          hw.ramSize=2304
+          hw.lcd.width=720
+          hw.lcd.height=1560
+          hw.lcd.density=300
+          hw.mainKeys=no
+          hw.keyboard=yes
+          image.sysdir.1=system-images/android-30/default/x86_64/
+          disk.dataPartition.size=4294967296
+          tag.id=default
+          tag.display=Default
+          target=android-30
+          vm.heapSize=384
+          INI
+          "$ANDROID_HOME/emulator/emulator" -list-avds
       - name: Verify installation, foreground activity and persistent process
         run: |
           set -euo pipefail
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           adb start-server
-          "$ANDROID_HOME/emulator/emulator" @clean116 -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" @clean116 -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader -feature -Vulkan -camera-back none -camera-front none -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for i in {1..80}; do
