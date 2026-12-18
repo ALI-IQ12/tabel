@@ -261,26 +261,25 @@ class ConstraintExplanationService {
         (mandatorySections[id] ??= <int>{}).add(sectionId);
       }
       if (days.isEmpty || slots.isEmpty) continue;
-      final coverageDays = weekly < 5
-          ? const <int>[]
-          : availabilityPolicy.coverageDays(
-              dayIds: days.map((day) => _int(day['id'])),
-              lessonSlotIds: slots.map((slot) => _int(slot['id'])),
-              eligibleTeacherIds: eligible,
-              gradeId: _int(section['grade_id']),
-              subjectId: subjectId,
-            );
+      final rule = availabilityPolicy.forRequirement(
+        requirement: req,
+        dayIds: days.map((day) => _int(day['id'])),
+        lessonSlotIds: slots.map((slot) => _int(slot['id'])),
+        eligibleTeacherIds: eligible,
+        gradeId: _int(section['grade_id']),
+      );
+      final coverageDays = rule.coverageDays;
       coverageByRequirement[(sectionId, subjectId)] = coverageDays;
       final lateRepeat = RequiredRepeatPolicy.allowsLatePeriodRepeat(
-        requirement: req,
+        requirement: rule.requirement,
         section: section,
         activeDays: days,
         sectionWeeklyDemand: sectionDemand[sectionId] ?? 0,
         lessonSlots: slots,
         subjectBlockedSlots: blockedRows,
       );
-      final repeatAllowed = _int(req['allow_same_day']) == 1;
-      final configuredDaily = _int(req['max_daily_lessons'], fallback: 2);
+      final repeatAllowed = _int(rule.requirement['allow_same_day']) == 1;
+      final configuredDaily = _int(rule.requirement['max_daily_lessons'], fallback: 2);
       final subjectDaily = repeatAllowed
           ? (configuredDaily > 0 ? configuredDaily : 1)
           : (lateRepeat ? 2 : 1);

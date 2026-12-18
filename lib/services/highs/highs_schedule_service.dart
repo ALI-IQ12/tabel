@@ -250,27 +250,24 @@ class _ScheduleModel {
               policy.isGradeAllowed(teacher, subject, grade))
             teacher,
       ];
-      final coverage = weekly < 5
-          ? const <int>{}
-          : available
-                .coverageDays(
-                  dayIds: days.map(id),
-                  lessonSlotIds: allSlots.map(id),
-                  eligibleTeacherIds: eligible,
-                  gradeId: grade,
-                  subjectId: subject,
-                )
-                .toSet();
-      final lateRepeat = RequiredRepeatPolicy.allowsLatePeriodRepeat(
+      final rule = available.forRequirement(
         requirement: requirement,
+        dayIds: days.map(id),
+        lessonSlotIds: allSlots.map(id),
+        eligibleTeacherIds: eligible,
+        gradeId: grade,
+      );
+      final coverage = rule.coverageDays.toSet();
+      final lateRepeat = RequiredRepeatPolicy.allowsLatePeriodRepeat(
+        requirement: rule.requirement,
         section: section,
         activeDays: days,
         sectionWeeklyDemand: weeklyDemand[sectionId]!,
         lessonSlots: allSlots,
         subjectBlockedSlots: blockedRows,
       );
-      final dailyLimit = n(requirement['allow_same_day']) == 1
-          ? n(requirement['max_daily_lessons'], 2).clamp(1, 7)
+      final dailyLimit = n(rule.requirement['allow_same_day']) == 1
+          ? n(rule.requirement['max_daily_lessons'], 2).clamp(1, 7)
           : lateRepeat
           ? 2
           : 1;

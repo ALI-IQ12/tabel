@@ -1,7 +1,7 @@
 name: iraqi_school_timetable
 description: جدولي المدرسي - تطبيق لإدارة الجداول المدرسية العراقية
 publish_to: 'none'
-version: 1.31.15+111
+version: 1.31.16+112
 environment:
   sdk: '>=3.13.0 <4.0.0'
 dependencies:

@@ -1,0 +1,183 @@
+name: Jadwali 1.31.16 verified builds
+on:
+  push:
+    branches: [jadwali-v1.31.16]
+    paths:
+      - '.github/workflows/jadwali-13116.yml'
+      - 'android/**'
+      - 'windows/**'
+      - 'lib/**'
+      - 'pubspec.*'
+      - 'assets/**'
+permissions:
+  contents: read
+env:
+  APK: Jadwali-School-v1.31.16.apk
+  INSTALLER: Jadwali-School-v1.31.16-Windows-x64-Setup.exe
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare Android and Flutter
+        run: |
+          set -euo pipefail
+          grep -Fx 'version: 1.31.16+112' pubspec.yaml
+          git clone --depth 1 --branch 3.47.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = abaf9c523780a608bd46686fd5e53740a07077f8
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358" "cmake;3.22.1" "build-tools;35.0.0" "platforms;android-35" "platforms;android-34"
+      - name: Analyze and test
+        run: |
+          flutter pub get --enforce-lockfile
+          dart analyze lib
+          flutter test --no-pub --reporter expanded
+      - name: Build Android release
+        run: flutter build apk --release --no-pub
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-build
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  sign:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-build
+      - name: Sign using the existing Android release key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$ANDROID_KEYSTORE_BASE64" && test -n "$ANDROID_KEY_ALIAS" || exit 1
+          key=$(mktemp "$RUNNER_TEMP/jadwali.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$key"
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" sign --ks "$key" --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_STORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --out "$APK" app-release.apk
+      - name: Require the v1.31.15 certificate, application ID and upgrade code
+        run: |
+          set -euo pipefail
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --verbose --print-certs "$APK" > verification.txt
+          test "$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' verification.txt)" = 38a29fc10c38613bc73719685f1f868a2543699c74f608acddb604123fdb12ee
+          "$(dirname "$signer")/aapt" dump badging "$APK" > package.txt
+          grep -F "package: name='iq.school.timetable' versionCode='112' versionName='1.31.16'" package.txt
+          sha256sum "$APK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jadwali-android
+          path: ${{ env.APK }}
+          if-no-files-found: error
+          compression-level: 0
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+    outputs:
+      sha256: ${{ steps.verify.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: إعداد Flutter 3.47.7 والتحقق من بصمة الحزمة الرسمية
+        run: |
+          $zip = "$env:RUNNER_TEMP/flutter.zip"
+          curl.exe -fSL --retry 3 -o $zip https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.47.7-stable.zip
+          if ($LASTEXITCODE -ne 0) { throw "Flutter SDK download failed" }
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'c2c875da25a1a1448d18ee4e8f398b2f6fce888b4775d8f9130538e16d826cb4') {
+            throw 'Flutter SDK checksum mismatch'
+          }
+          7z x $zip "-o$env:RUNNER_TEMP" -y -bso0 -bsp0
+          if ($LASTEXITCODE -ne 0) { throw "Flutter SDK extraction failed" }
+          "$env:RUNNER_TEMP/flutter/bin" >> $env:GITHUB_PATH
+
+      - name: بناء التطبيق ومحرك HiGHS بنسخة Release
+        run: |
+          flutter config --enable-windows-desktop
+          if ($LASTEXITCODE -ne 0) { throw "Desktop configuration failed" }
+          flutter pub get --enforce-lockfile
+          if ($LASTEXITCODE -ne 0) { throw "Flutter dependencies failed" }
+          flutter build windows --release --no-pub
+          if ($LASTEXITCODE -ne 0) { throw "Windows build failed" }
+
+      - name: تجميع مكتبات التشغيل وإنشاء المثبت العربي
+        run: |
+          $bundle = (Resolve-Path 'build/windows/x64/runner/Release').Path
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $crt = Get-ChildItem "$vs/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT" -Directory |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$crt) { throw 'Visual C++ runtime missing' }
+          Copy-Item (Join-Path $crt.FullName '*.dll') $bundle -Force
+          Get-ChildItem $bundle | Format-Table Name,Length
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          if (!(Test-Path $compiler) -or !(Test-Path (Join-Path (Split-Path $compiler) 'Languages/Arabic.isl'))) {
+            choco install innosetup --no-progress -y --force
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed" }
+          }
+          & $compiler /Qp windows/jadwali.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
+
+      - name: تثبيت الملف واختبار تشغيل جدولي وقاعدة البيانات ومحرك التوزيع
+        id: verify
+        run: |
+          $installer = (Resolve-Path "windows/installer-output/$env:INSTALLER").Path
+          $dir = "$env:RUNNER_TEMP\Jadwali"
+          $setup = Start-Process $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=""$dir""" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer returned $($setup.ExitCode)" }
+          $exe = 'iraqi_school_timetable.exe'
+          foreach ($item in @($exe,'flutter_windows.dll','jadwali_highs.dll','licenses/HiGHS-MIT.txt',
+            'vcruntime140.dll','msvcp140.dll','printing_plugin.dll','pdfium.dll','data/app.so',
+            'data/icudtl.dat','data/flutter_assets/assets/fonts/Arabic-Regular.ttf','unins000.exe')) {
+            if (!(Test-Path "$dir/$item" -PathType Leaf)) { throw "Missing $item" }
+          }
+          $app = Start-Process "$dir/$exe" -WorkingDirectory $dir -PassThru
+          try {
+            for ($i = 0; $i -lt 45; $i++) {
+              Start-Sleep -Seconds 1
+              $app.Refresh()
+              if ($app.HasExited) { throw "Application exited $($app.ExitCode)" }
+              if ($app.MainWindowHandle -ne 0) { break }
+            }
+            if ($app.MainWindowHandle -eq 0) { throw 'No visible Flutter window' }
+            Write-Host "Flutter window: $($app.MainWindowTitle)"
+            $db = Get-ChildItem -Path $env:APPDATA -Filter iraqi_school_timetable.db -File -Recurse |
+              Select-Object -First 1
+            if (!$db) { throw "User database missing" }
+            python ci/check_windows_db.py $db.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Installed database failed validation" }
+          } finally {
+            if (!$app.HasExited) { Stop-Process -Id $app.Id -Force }
+          }
+          $env:JADWALI_HIGHS_LIBRARY = "$dir\jadwali_highs.dll"
+          flutter test --no-pub --reporter expanded test/daily_coverage_availability_test.dart
+          if ($LASTEXITCODE -ne 0) { throw "Installed HiGHS DLL tests failed" }
+          $digest = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          "sha256=$digest" >> $env:GITHUB_OUTPUT
+          Write-Host "Verified setup SHA256 $digest"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jadwali-setup
+          path: windows/installer-output/${{ env.INSTALLER }}
+          if-no-files-found: error
+          compression-level: 0

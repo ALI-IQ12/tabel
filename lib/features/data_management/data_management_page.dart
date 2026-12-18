@@ -1,3 +1,4 @@
+import 'blocked_period_grid.dart';
 import '../../core/editor_sheet.dart';
 import '../settings/design_studio.dart' show pickDesignColor;
 import '../../core/studio_widgets.dart';
@@ -842,107 +843,65 @@ class _SubjectsTabState extends State<_SubjectsTab> {
                       ],
                     ),
                     if (_openSubjects.contains(subjectId)) ...[
-                      Text(
-                        blockedIds.isEmpty
-                            ? 'لا توجد فترات ممنوعة'
-                            : 'ممنوعة: ${slots.where((p) => blockedIds.contains(p['id'])).map((p) => p['name']).join('، ')}',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      SizedBox(height: 12),
-                      Text('الفترات الممنوعة', style: TextStyle(fontSize: 12)),
-                      SizedBox(height: 8),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          for (final slot in slots)
-                            FilterChip(
-                              key: ValueKey('block-$subjectId-${slot['id']}'),
-                              label: Text(
-                                '${slot['name']}',
-                                style: TextStyle(fontSize: 11),
-                              ),
-                              showCheckmark: false,
-                              avatar: Icon(
-                                blockedIds.contains(slot['id'])
-                                    ? Icons.block
-                                    : Icons.radio_button_unchecked,
-                                size: 16,
-                              ),
-                              selected: blockedIds.contains(slot['id']),
-                              selectedColor: const Color(0xFFFFE7E7),
-                              onSelected:
-                                  _pendingBlocks.contains(
-                                    '$subjectId:${slot['id']}',
+                      const SizedBox(height: 8),
+                      BlockedPeriodGrid(
+                        subjectId: subjectId,
+                        slots: slots,
+                        blocked: blockedIds,
+                        pending: _pendingBlocks,
+                        onChanged: (slot, blocked) async {
+                          final key = '$subjectId:${slot['id']}';
+                          setState(() => _pendingBlocks.add(key));
+                          try {
+                            final choice = blocked
+                                ? await previewSubjectBlockImpact(
+                                    context,
+                                    subjectId,
+                                    {slot['id'] as int},
+                                    canRepair: widget.onRepair != null,
                                   )
-                                  ? null
-                                  : (blocked) async {
-                                      final key = '$subjectId:${slot['id']}';
-                                      setState(() => _pendingBlocks.add(key));
-                                      try {
-                                        final choice = blocked
-                                            ? await previewSubjectBlockImpact(
-                                                context,
-                                                subjectId,
-                                                {slot['id'] as int},
-                                                canRepair:
-                                                    widget.onRepair != null,
-                                              )
-                                            : 1;
-                                        if (choice == 0 || !mounted) return;
-                                        final db = await DatabaseService
-                                            .instance
-                                            .database;
-                                        await db.transaction((txn) async {
-                                          await txn.delete(
-                                            'subject_blocked_slots',
-                                            where: 'subject_id=? AND slot_id=?',
-                                            whereArgs: [subjectId, slot['id']],
-                                          );
-                                          if (blocked)
-                                            await txn.insert(
-                                              'subject_blocked_slots',
-                                              {
-                                                'subject_id': subjectId,
-                                                'slot_id': slot['id'],
-                                              },
-                                            );
-                                        });
-                                        if (!mounted) return;
-                                        setState(() {
-                                          blockedRows.removeWhere(
-                                            (r) =>
-                                                r['subject_id'] == subjectId &&
-                                                r['slot_id'] == slot['id'],
-                                          );
-                                          if (blocked)
-                                            blockedRows.add({
-                                              'subject_id': subjectId,
-                                              'slot_id': slot['id'],
-                                            });
-                                        });
-                                        widget.onChanged();
-                                        if (choice == 2)
-                                          widget.onRepair?.call();
-                                      } catch (e) {
-                                        if (context.mounted)
-                                          showMessage(
-                                            context,
-                                            'تعذر حفظ المنع: $e',
-                                            error: true,
-                                          );
-                                      } finally {
-                                        if (mounted)
-                                          setState(
-                                            () => _pendingBlocks.remove(key),
-                                          );
-                                      }
-                                    },
-                            ),
-                        ],
+                                : 1;
+                            if (choice == 0 || !mounted) return;
+                            final db = await DatabaseService.instance.database;
+                            await db.transaction((txn) async {
+                              await txn.delete(
+                                'subject_blocked_slots',
+                                where: 'subject_id=? AND slot_id=?',
+                                whereArgs: [subjectId, slot['id']],
+                              );
+                              if (blocked)
+                                await txn.insert('subject_blocked_slots', {
+                                  'subject_id': subjectId,
+                                  'slot_id': slot['id'],
+                                });
+                            });
+                            if (!mounted) return;
+                            setState(() {
+                              blockedRows.removeWhere(
+                                (r) =>
+                                    r['subject_id'] == subjectId &&
+                                    r['slot_id'] == slot['id'],
+                              );
+                              if (blocked)
+                                blockedRows.add({
+                                  'subject_id': subjectId,
+                                  'slot_id': slot['id'],
+                                });
+                            });
+                            widget.onChanged();
+                            if (choice == 2) widget.onRepair?.call();
+                          } catch (e) {
+                            if (context.mounted)
+                              showMessage(
+                                context,
+                                'تعذر حفظ المنع: $e',
+                                error: true,
+                              );
+                          } finally {
+                            if (mounted)
+                              setState(() => _pendingBlocks.remove(key));
+                          }
+                        },
                       ),
                       SizedBox(height: 14),
                       Text(

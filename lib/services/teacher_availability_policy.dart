@@ -29,6 +29,33 @@ class TeacherAvailabilityPolicy {
     return true;
   }
 
+  /// Use the same qualified teachers and scope for daily coverage and repeat
+  /// limits. Only a whole day lost to availability lifts the subject limit.
+  /// Keep the saved rule intact so reopening a period restores it immediately.
+  ({Map<String, Object?> requirement, List<int> coverageDays}) forRequirement({
+    required Map<String, Object?> requirement,
+    required Iterable<int> dayIds,
+    required Iterable<int> lessonSlotIds,
+    required Iterable<int> eligibleTeacherIds,
+    required int gradeId,
+  }) {
+    final weekly = _n(requirement['weekly_lessons']);
+    final days = coverageDays(
+      dayIds: dayIds,
+      lessonSlotIds: lessonSlotIds,
+      eligibleTeacherIds: eligibleTeacherIds,
+      gradeId: gradeId,
+      subjectId: _n(requirement['subject_id']),
+    );
+    final exempt = weekly > 1 && days.length < dayIds.length;
+    return (
+      requirement: exempt
+          ? {...requirement, 'allow_same_day': 1, 'max_daily_lessons': weekly}
+          : requirement,
+      coverageDays: weekly >= 5 ? days : const <int>[],
+    );
+  }
+
   /// A daily occurrence is mandatory only on days when a qualified teacher
   /// can teach this grade and subject in at least one lesson period. Missing
   /// qualifications or periods still need their normal configuration errors.

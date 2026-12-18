@@ -1,3 +1,4 @@
+import 'subject_load_report.dart';
 import '../../core/editor_sheet.dart';
 import '../../services/schedule_comparison_service.dart';
 
@@ -48,6 +49,7 @@ class _ReportsPageState extends State<ReportsPage> {
   String _paper = 'A3';
   int? _sectionId, _teacherId;
   final _scroll = ScrollController();
+  final _exportKey = GlobalKey();
   final _horizontalScrolls = <(int, int), _ReportHorizontalScroll>{};
   late bool _showFullSchool =
       widget.openSchoolPreview || widget.schoolPreviewRequest != null;
@@ -282,6 +284,7 @@ class _ReportsPageState extends State<ReportsPage> {
     'timetable': 'جدول الحصص',
     'workload': 'نصاب المعلمين',
     'requirements': 'الحصص المطلوبة',
+    'subject_load': 'النصاب لكل صف ومادة',
   };
 
   @override
@@ -360,7 +363,7 @@ class _ReportsPageState extends State<ReportsPage> {
       'teacherSubjectGrades': await db.rows('teacher_subject_grades'),
       'subjectBlockedSlots': await db.rows('subject_blocked_slots'),
       'availability': await db.rows('teacher_availability'),
-      'subjects': await db.rows('subjects'),
+      'subjects': await db.rows('subjects', orderBy: 'name'),
       'days': await db.rows('school_days', orderBy: 'position'),
       'slots': await db.rows('time_slots', orderBy: 'position'),
     };
@@ -416,6 +419,13 @@ class _ReportsPageState extends State<ReportsPage> {
   }
 
   List<List<String>> _listReport(Map<String, Object?> data) {
+    if (_kind == 'subject_load') {
+      return subjectLoadRows(
+        sections: _rows(data, 'sections'),
+        subjects: _rows(data, 'subjects'),
+        requirements: _rows(data, 'requirements'),
+      );
+    }
     if (_kind == 'workload') {
       final load = const TeacherWorkloadService().calculate(
         teachers: _rows(data, 'teachers'),
@@ -615,16 +625,23 @@ class _ReportsPageState extends State<ReportsPage> {
 
   void _selectReport(String report) {
     setState(() {
-      _kind = report == 'workload' || report == 'requirements'
-          ? report
-          : 'timetable';
+      _kind = _types.containsKey(report) ? report : 'timetable';
       _scope = _kind == 'timetable' ? report : 'school';
       _paper = report == 'school' ? 'A3' : 'A4';
       _orientation = 'landscape';
       _showFullSchool = false;
       _swapFirst = null;
     });
-    _scroll.jumpTo(0);
+    if (report != 'subject_load') {
+      _scroll.jumpTo(0);
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _exportKey.currentContext;
+      if (mounted && target != null && _kind == 'subject_load') {
+        Scrollable.ensureVisible(target);
+      }
+    });
   }
 
   Widget _reportChoices(Map<String, Object?> data) {
@@ -663,15 +680,22 @@ class _ReportsPageState extends State<ReportsPage> {
       (
         'requirements',
         'الحصص المطلوبة',
-        'المتطلبات لكل صف ومادة',
+        'المطلوب والموزع والمتبقي',
         Glyphs.clipboardCheck,
         StudioTone.rose,
+      ),
+      (
+        'subject_load',
+        'النصاب لكل صف ومادة',
+        'الحصص الأسبوعية والمجاميع',
+        Icons.table_chart_outlined,
+        StudioTone.green,
       ),
     ];
     return LayoutBuilder(
       builder: (context, bounds) {
-        final columns = bounds.maxWidth >= 950
-            ? 5
+        final columns = bounds.maxWidth >= 1080
+            ? 6
             : bounds.maxWidth >= 600
             ? 3
             : 2;
@@ -1520,9 +1544,12 @@ class _ReportsPageState extends State<ReportsPage> {
           _teacherId = teachers.firstOrNull?['id'] as int?;
         final school = _kind == 'timetable' && _scope == 'school';
         final individual = _kind == 'timetable' && !school;
-        final ready =
-            !individual ||
-            (_scope == 'teacher' ? _teacherId != null : _sectionId != null);
+        final ready = _kind == 'subject_load'
+            ? sections.isNotEmpty && _rows(data, 'subjects').isNotEmpty
+            : !individual ||
+                  (_scope == 'teacher'
+                      ? _teacherId != null
+                      : _sectionId != null);
         final layout = _kind == 'timetable' && ready ? _layout(data) : null;
         final parts = school && _showFullSchool
             ? _schoolReportParts(data, layout!)
@@ -1779,6 +1806,7 @@ class _ReportsPageState extends State<ReportsPage> {
                           const SizedBox(height: 12),
                         ],
 
+                        if (_kind == 'subject_load') SizedBox(key: _exportKey),
                         if (!school || !_showFullSchool)
                           FilledButton.icon(
                             key: const ValueKey('report-open-export'),
@@ -1809,7 +1837,9 @@ class _ReportsPageState extends State<ReportsPage> {
                           StudioCard(
                             tone: StudioTone.teal,
                             padding: EdgeInsets.zero,
-                            child: _listPreview(_listReport(data)),
+                            child: _kind == 'subject_load'
+                                ? SubjectLoadPreview(rows: _listReport(data))
+                                : _listPreview(_listReport(data)),
                           ),
                       ],
                     );

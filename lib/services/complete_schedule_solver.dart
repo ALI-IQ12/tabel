@@ -328,12 +328,27 @@ class _Search {
     sectionCells.addAll(List.generate(sections.length, (_) => <int>[]));
     timeCells.addAll(List.generate(days.length * slots.length, (_) => <int>[]));
     final requirementIndex = <String, int>{};
-    for (final row in demand) {
-      final s = sectionIndex[_n(row['section_id'])]!;
-      final subject = _n(row['subject_id']);
-      final weekly = _n(row['weekly_lessons']);
+    for (final saved in demand) {
+      final s = sectionIndex[_n(saved['section_id'])]!;
+      final subject = _n(saved['subject_id']);
+      final weekly = _n(saved['weekly_lessons']);
       if (weekly == 0) continue;
       final grade = _n(sections[s]['grade_id']);
+      final eligible = <int>[
+        for (var t = 0; t < teachers.length; t++)
+          if (policy.isSubjectQualified(_n(teachers[t]['id']), subject) &&
+              policy.isGradeAllowed(_n(teachers[t]['id']), subject, grade))
+            t,
+      ];
+      final rule = availability.forRequirement(
+        requirement: saved,
+        dayIds: days.map((day) => _n(day['id'])),
+        lessonSlotIds: slots.map((slot) => _n(slot['id'])),
+        eligibleTeacherIds: eligible.map((t) => _n(teachers[t]['id'])),
+        gradeId: grade,
+      );
+      final row = rule.requirement;
+      final coverageDays = rule.coverageDays;
       final lateRepeat = RequiredRepeatPolicy.allowsLatePeriodRepeat(
         requirement: row,
         section: sections[s],
@@ -347,25 +362,6 @@ class _Search {
                 ? 1
                 : _n(row['max_daily_lessons'], 2))
           : (lateRepeat ? 2 : 1);
-      final eligible = <int>[
-        for (var t = 0; t < teachers.length; t++)
-          if (policy.isSubjectQualified(_n(teachers[t]['id']), subject) &&
-              policy.isGradeAllowed(_n(teachers[t]['id']), subject, grade))
-            t,
-      ];
-      final coverageDays = weekly < 5
-          ? const <int>[]
-          : availability
-                .coverageDays(
-                  dayIds: days.map((day) => _n(day['id'])),
-                  lessonSlotIds: slots.map((slot) => _n(slot['id'])),
-                  eligibleTeacherIds: eligible.map(
-                    (t) => _n(teachers[t]['id']),
-                  ),
-                  gradeId: grade,
-                  subjectId: subject,
-                )
-                .toSet();
       requirementIndex['${row['section_id']}:$subject'] = requirements.length;
       sectionRequirements[s].add(requirements.length);
       requirements.add(

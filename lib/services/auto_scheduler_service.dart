@@ -628,11 +628,29 @@ class AutoSchedulerService {
       );
     }
 
+    final availabilityPolicy = TeacherAvailabilityPolicy(teacherAvailability);
+    final effectiveRules = {
+      for (final req in requirements)
+        (_integer(req['section_id']), _integer(req['subject_id'])):
+            availabilityPolicy.forRequirement(
+              requirement: req,
+              dayIds: enabledDays.map((day) => _integer(day['id'])),
+              lessonSlotIds: lessonSlots.map((slot) => _integer(slot['id'])),
+              eligibleTeacherIds: eligibleTeacherIdsFor(
+                _integer(req['subject_id']), sectionById[_integer(req['section_id'])],
+              ),
+              gradeId: _integer(sectionById[_integer(req['section_id'])]?['grade_id'] ?? req['grade_id']),
+            ),
+    };
+    List<int> coverageDaysFor(Map<String, Object?> req) =>
+        effectiveRules[(_integer(req['section_id']), _integer(req['subject_id']))]!.coverageDays;
+
     // Preserve every requested lesson. If the subject is required more often
     // than there are active weekdays, allow the necessary extra occurrence
     // only when it can be put in period 6 (or an already-authorized period 7).
     final maxSchedulableCache = <String, int>{};
-    int maxSchedulableForRequirement(Map<String, Object?> requirement) {
+    int maxSchedulableForRequirement(Map<String, Object?> saved) {
+      final requirement = effectiveRules[(_integer(saved['section_id']), _integer(saved['subject_id']))]!.requirement;
       final cacheKey =
           '${_integer(requirement['section_id'])}:${_integer(requirement['subject_id'])}';
       final cached = maxSchedulableCache[cacheKey];
@@ -664,25 +682,6 @@ class AutoSchedulerService {
       final result = enabledDays.length * effectiveDailyLimit;
       maxSchedulableCache[cacheKey] = result;
       return result;
-    }
-
-    final availabilityPolicy = TeacherAvailabilityPolicy(teacherAvailability);
-    final coverageByRequirement = <(int, int), List<int>>{};
-    List<int> coverageDaysFor(Map<String, Object?> requirement) {
-      if (_integer(requirement['weekly_lessons']) < 5) return const [];
-      final sectionId = _integer(requirement['section_id']);
-      final subjectId = _integer(requirement['subject_id']);
-      final section = sectionById[sectionId];
-      return coverageByRequirement.putIfAbsent(
-        (sectionId, subjectId),
-        () => availabilityPolicy.coverageDays(
-          dayIds: enabledDays.map((day) => _integer(day['id'])),
-          lessonSlotIds: lessonSlots.map((slot) => _integer(slot['id'])),
-          eligibleTeacherIds: eligibleTeacherIdsFor(subjectId, section),
-          gradeId: _integer(section?['grade_id'] ?? requirement['grade_id']),
-          subjectId: subjectId,
-        ),
-      );
     }
 
     // حد أدنى مضمون لنصاب المعلم: المتطلبات التي لا يوجد لها سوى معلم مؤهل واحد.
@@ -956,17 +955,18 @@ class AutoSchedulerService {
         section,
       ).map((id) => teacherById[id]).whereType<Map<String, Object?>>().toList();
       if (candidates.isEmpty) continue;
+      final rule = effectiveRules[(sectionId, _integer(requirement['subject_id']))]!;
       groups.add(
         _RequirementGroup(
           section: section,
-          requirement: requirement,
+          requirement: rule.requirement,
           teachers: candidates,
           total: target,
           coverageDays: coverageDaysFor(requirement),
           requiredLatePeriodRepeat:
               target > enabledDays.length &&
-              _integer(requirement['allow_same_day']) != 1 &&
-              hasNecessaryLatePeriodRepeat(requirement),
+              _integer(rule.requirement['allow_same_day']) != 1 &&
+              hasNecessaryLatePeriodRepeat(rule.requirement),
         ),
       );
     }

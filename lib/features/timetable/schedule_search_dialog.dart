@@ -1,3 +1,5 @@
+import 'schedule_dialog.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -153,89 +155,83 @@ class _ScheduleSearchDialogState extends State<_ScheduleSearchDialog> {
     final requested = _number(_progress['requestedCount']);
     final elapsed = _controller.elapsedMilliseconds ~/ 1000;
     final durationValues = <int>{30, 60, 180, 600, _seconds}.toList()..sort();
-    return AlertDialog(
-      title: Text(
-        _running
-            ? (_deepSearch ? 'بحث معمّق على الهاتف' : 'توزيع الحصص جارٍ')
-            : _provenInfeasible
-            ? 'القيود الحالية لا تسمح بجدول كامل'
-            : _hasComplete
-            ? 'الجدول جاهز للمراجعة'
-            : 'احتُفظ بأفضل نتيجة',
-      ),
-      content: SizedBox(
-        width: 520,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(_profileLabel),
-              if (_hasComplete)
-                Text(
-                  _running
-                      ? 'وجدنا جدولاً كاملاً صالحاً. يجري الآن تحسين الجودة؛ يمكنك مراجعته في أي وقت.'
-                      : 'وجدنا جدولاً كاملاً صالحاً. راجعه قبل الحفظ.',
-                ),
-              if (!_running && !_hasComplete)
-                Text(
-                  _provenInfeasible
-                      ? 'ثبت وجود تعارض في القيود. راجع تفاصيل النتيجة وعدّل القيد المناسب قبل إعادة التوزيع.'
-                      : 'لم يكتمل البحث عن جدول كامل. هذا لا يعني استحالة التوزيع؛ يمكنك بدء محاولة أوسع.',
-                ),
-              const SizedBox(height: 14),
-              LinearProgressIndicator(
-                value: requested > 0
-                    ? (_bestCount / requested).clamp(0.0, 1.0)
-                    : null,
-              ),
-              const SizedBox(height: 10),
-              Text('الموزع: $_bestCount من $requested حصة'),
-              Text(
-                'الوقت: ${elapsed ~/ 60}:${(elapsed % 60).toString().padLeft(2, '0')}',
-              ),
-              const SizedBox(height: 12),
-              if (_running)
-                const Text(
-                  'يمكنك إيقاف البحث والاحتفاظ بأفضل توزيع منشور للمراجعة.',
-                ),
-              if (!_running && _stoppedByUser)
-                const Text(
-                  'تستطيع مراجعة النتيجة أو بدء محاولة أوسع انطلاقاً منها. تُفحص القيود قبل الحفظ.',
-                ),
-              const SizedBox(height: 10),
-              if (_error != null)
-                Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              if (!_running && !_provenInfeasible) ...[
-                const SizedBox(height: 12),
-                DropdownButtonFormField<int>(
-                  initialValue: _seconds,
-                  decoration: const InputDecoration(
-                    labelText: 'مدة المحاولة التالية لكل حل',
-                  ),
-                  items: durationValues
-                      .map(
-                        (seconds) => DropdownMenuItem(
-                          value: seconds,
-                          child: Text(
-                            seconds < 60
-                                ? '$seconds ثانية'
-                                : '${seconds ~/ 60} دقيقة',
-                          ),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (value) {
-                    if (value != null) setState(() => _seconds = value);
-                  },
-                ),
-              ],
-            ],
+    return ScheduleDialog(
+      icon: Icons.manage_search_rounded,
+      title: _running
+          ? (_deepSearch ? 'بحث معمّق على الهاتف' : 'توزيع الحصص جارٍ')
+          : _provenInfeasible
+          ? 'القيود الحالية لا تسمح بجدول كامل'
+          : _hasComplete
+          ? 'الجدول جاهز للمراجعة'
+          : 'احتُفظ بأفضل نتيجة',
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(_profileLabel),
+          if (_hasComplete)
+            Text(
+              _running
+                  ? 'وجدنا جدولاً كاملاً صالحاً. يجري الآن تحسين الجودة؛ يمكنك مراجعته في أي وقت.'
+                  : 'وجدنا جدولاً كاملاً صالحاً. راجعه قبل الحفظ.',
+            ),
+          if (!_running && !_hasComplete)
+            Text(
+              _provenInfeasible
+                  ? 'ثبت وجود تعارض في القيود. راجع تفاصيل النتيجة وعدّل القيد المناسب قبل إعادة التوزيع.'
+                  : 'لم يكتمل البحث عن جدول كامل. هذا لا يعني استحالة التوزيع؛ يمكنك بدء محاولة أوسع.',
+            ),
+          const SizedBox(height: 14),
+          LinearProgressIndicator(
+            value: requested > 0
+                ? (_bestCount / requested).clamp(0.0, 1.0)
+                : null,
           ),
-        ),
+          const SizedBox(height: 10),
+          Text('الموزع: $_bestCount من $requested حصة'),
+          Text(
+            'الوقت: ${elapsed ~/ 60}:${(elapsed % 60).toString().padLeft(2, '0')}',
+          ),
+          const SizedBox(height: 12),
+          if (_running)
+            const Text(
+              'يمكنك إيقاف البحث والاحتفاظ بأفضل توزيع منشور للمراجعة.',
+            ),
+          if (!_running && _stoppedByUser)
+            const Text(
+              'تستطيع مراجعة النتيجة أو بدء محاولة أوسع انطلاقاً منها. تُفحص القيود قبل الحفظ.',
+            ),
+          const SizedBox(height: 10),
+          if (_error != null)
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          if (!_running && !_provenInfeasible) ...[
+            const SizedBox(height: 12),
+            DropdownButtonFormField<int>(
+              initialValue: _seconds,
+              decoration: const InputDecoration(
+                labelText: 'مدة المحاولة التالية لكل حل',
+              ),
+              items: durationValues
+                  .map(
+                    (seconds) => DropdownMenuItem(
+                      value: seconds,
+                      child: Text(
+                        seconds < 60
+                            ? '$seconds ثانية'
+                            : '${seconds ~/ 60} دقيقة',
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (value) {
+                if (value != null) setState(() => _seconds = value);
+              },
+            ),
+          ],
+        ],
       ),
       actions: [
         TextButton(onPressed: _cancel, child: const Text('إلغاء')),

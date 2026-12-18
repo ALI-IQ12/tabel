@@ -1,10 +1,10 @@
 ﻿#define AppExe "iraqi_school_timetable.exe"
-#define Version "1.31.15"
+#define Version "1.31.16"
 [Setup]
 AppId=iq.school.timetable
 AppName=جدولي
 AppVersion={#Version}
-VersionInfoVersion={#Version}.111
+VersionInfoVersion={#Version}.112
 VersionInfoProductName=Jadwali
 DefaultDirName={localappdata}\Programs\Jadwali
 PrivilegesRequired=lowest

@@ -303,40 +303,6 @@ class PreflightInspectionService {
         continue;
       }
 
-      final subjectAllowedSlotCount = lessonSlots
-          .where(
-            (slot) => !activeSubjectBlocked.contains(
-              '$subjectId:${_int(slot['id'])}',
-            ),
-          )
-          .length;
-      final configuredSubjectDaily = _int(
-        req['max_daily_lessons'],
-        fallback: 2,
-      );
-      final explicitRepeat = _int(req['allow_same_day']) == 1;
-      final necessaryLateRepeat = hasNecessaryLateRepeat(req);
-      final subjectDailyLimit = explicitRepeat
-          ? (configuredSubjectDaily > 0 ? configuredSubjectDaily : 1)
-          : (necessaryLateRepeat ? 2 : 1);
-      final effectiveSubjectDaily = subjectAllowedSlotCount < subjectDailyLimit
-          ? subjectAllowedSlotCount
-          : subjectDailyLimit;
-      final subjectWeeklyCapacity = activeDayCount * effectiveSubjectDaily;
-      if (activeDayCount > 0 && weekly > subjectWeeklyCapacity) {
-        final recommendation = !explicitRepeat && weekly > activeDayCount
-            ? 'عدد الحصص $weekly أكبر من عدد أيام الدوام $activeDayCount. لكي يوزع التطبيق حصة إضافية دون تغيير بيانات المنهج، يلزم وجود الفترة السادسة فعّالة ومسموحة للمادة، مع فترة عادية أخرى للمادة في اليوم نفسه، وأن يسمح حد الشعبة بالحصة السادسة. تأكد من «البيانات > المدرسة والأوقات» ومن الفترات الممنوعة للمادة. لم يغيّر التطبيق إعداداتك.'
-            : 'راجع عدد الحصص وقاعدة تكرار المادة في اليوم والفترات الممنوعة. يجب أن تسمح الإعدادات بسعة أسبوعية لا تقل عن العدد المطلوب؛ لن يغيّر الفاحص القواعد تلقائياً.';
-        add(
-          'requirement_rule_capacity',
-          'عدد حصص المادة يتجاوز قيدها الأسبوعي',
-          '$sectionName، مادة $subjectName: المطلوب $weekly حصة أسبوعياً، لكن السعة الحالية تبلغ بحد أقصى $subjectWeeklyCapacity حصة وفق الفترات المتاحة وقاعدة التكرار ($activeDayCount أيام × $effectiveSubjectDaily حصة يومياً).',
-          recommendation,
-          blocking: true,
-          category: 'السعة',
-        );
-      }
-
       final weeklyCapacity = SchoolTimetablePolicy.weeklyCapacity(
         section: section,
         activeDays: activeDays,
@@ -397,14 +363,49 @@ class PreflightInspectionService {
         );
         continue;
       }
-      if (weekly >= 5 && weekly < activeDayCount) {
-        final coverageDays = availabilityPolicy.coverageDays(
-          dayIds: activeDays.map((day) => _int(day['id'])),
-          lessonSlotIds: lessonSlots.map((slot) => _int(slot['id'])),
-          eligibleTeacherIds: allowed,
-          gradeId: gradeId,
-          subjectId: subjectId,
+      final rule = availabilityPolicy.forRequirement(
+        requirement: req,
+        dayIds: activeDays.map((day) => _int(day['id'])),
+        lessonSlotIds: lessonSlots.map((slot) => _int(slot['id'])),
+        eligibleTeacherIds: allowed,
+        gradeId: gradeId,
+      );
+      final subjectAllowedSlotCount = lessonSlots
+          .where(
+            (slot) => !activeSubjectBlocked.contains(
+              '$subjectId:${_int(slot['id'])}',
+            ),
+          )
+          .length;
+      final configuredSubjectDaily = _int(
+        rule.requirement['max_daily_lessons'],
+        fallback: 2,
+      );
+      final explicitRepeat = _int(rule.requirement['allow_same_day']) == 1;
+      final necessaryLateRepeat = hasNecessaryLateRepeat(rule.requirement);
+      final subjectDailyLimit = explicitRepeat
+          ? (configuredSubjectDaily > 0 ? configuredSubjectDaily : 1)
+          : (necessaryLateRepeat ? 2 : 1);
+      final effectiveSubjectDaily = subjectAllowedSlotCount < subjectDailyLimit
+          ? subjectAllowedSlotCount
+          : subjectDailyLimit;
+      final subjectWeeklyCapacity = activeDayCount * effectiveSubjectDaily;
+      if (activeDayCount > 0 && weekly > subjectWeeklyCapacity) {
+        final recommendation = !explicitRepeat && weekly > activeDayCount
+            ? 'عدد الحصص $weekly أكبر من عدد أيام الدوام $activeDayCount. لكي يوزع التطبيق حصة إضافية دون تغيير بيانات المنهج، يلزم وجود الفترة السادسة فعّالة ومسموحة للمادة، مع فترة عادية أخرى للمادة في اليوم نفسه، وأن يسمح حد الشعبة بالحصة السادسة. تأكد من «البيانات > المدرسة والأوقات» ومن الفترات الممنوعة للمادة. لم يغيّر التطبيق إعداداتك.'
+            : 'راجع عدد الحصص وقاعدة تكرار المادة في اليوم والفترات الممنوعة. يجب أن تسمح الإعدادات بسعة أسبوعية لا تقل عن العدد المطلوب؛ لن يغيّر الفاحص القواعد تلقائياً.';
+        add(
+          'requirement_rule_capacity',
+          'عدد حصص المادة يتجاوز قيدها الأسبوعي',
+          '$sectionName، مادة $subjectName: المطلوب $weekly حصة أسبوعياً، لكن السعة الحالية تبلغ بحد أقصى $subjectWeeklyCapacity حصة وفق الفترات المتاحة وقاعدة التكرار ($activeDayCount أيام × $effectiveSubjectDaily حصة يومياً).',
+          recommendation,
+          blocking: true,
+          category: 'السعة',
         );
+      }
+
+      if (weekly >= 5 && weekly < activeDayCount) {
+        final coverageDays = rule.coverageDays;
         if (weekly < coverageDays.length) {
           add(
             'subject_must_cover_every_active_day',

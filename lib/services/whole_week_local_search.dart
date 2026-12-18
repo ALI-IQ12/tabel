@@ -124,30 +124,24 @@ class WholeWeekLocalSearch {
             .toList();
       }
       if (domains.every((values) => values.isEmpty)) return null;
-      final implicitRepeat = RequiredRepeatPolicy.allowsLatePeriodRepeat(
+      final rule = availabilityPolicy.forRequirement(
         requirement: req,
+        dayIds: dayIndex.keys,
+        lessonSlotIds: slotIndex.keys,
+        eligibleTeacherIds: eligible.map((t) => _int(teachers[t]['id'])),
+        gradeId: _int(sections[section]['grade_id']),
+      );
+      final coverageDays = rule.coverageDays.map((id) => dayIndex[id]!).toList();
+      final implicitRepeat = RequiredRepeatPolicy.allowsLatePeriodRepeat(
+        requirement: rule.requirement,
         section: sections[section],
         activeDays: activeDays,
-        sectionWeeklyDemand: demand[_int(req['section_id'])] ?? 0,
+        sectionWeeklyDemand: demand[_int(rule.requirement['section_id'])] ?? 0,
         lessonSlots: periods,
         subjectBlockedSlots: subjectBlockedSlots,
       );
-      final repeat = _int(req['allow_same_day']) == 1;
-      final configured = _int(req['max_daily_lessons'], 2);
-      final coverageDays = weekly < 5
-          ? const <int>[]
-          : availabilityPolicy
-                .coverageDays(
-                  dayIds: dayIndex.keys,
-                  lessonSlotIds: slotIndex.keys,
-                  eligibleTeacherIds: eligible.map(
-                    (t) => _int(teachers[t]['id']),
-                  ),
-                  gradeId: _int(sections[section]['grade_id']),
-                  subjectId: subject,
-                )
-                .map((id) => dayIndex[id]!)
-                .toList();
+      final repeat = _int(rule.requirement['allow_same_day']) == 1;
+      final configured = _int(rule.requirement['max_daily_lessons'], 2);
       final g = groups.length;
       groupByKey[key] = g;
       groups.add(

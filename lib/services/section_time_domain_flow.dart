@@ -133,10 +133,17 @@ class SectionTimeDomainFlow {
               policy.isGradeAllowed(id, subjectId, gradeId);
         }).map((row) => n(row['id'])).toList();
         network.connect(source, subjectsStart + reqIndex, weekly);
-        final repeatAllowed = n(req['allow_same_day']) == 1;
-        final configuredDaily = n(req['max_daily_lessons'], 2);
+        final effective = availability.forRequirement(
+          requirement: req,
+          dayIds: days.map((day) => n(day['id'])),
+          lessonSlotIds: slots.map((slot) => n(slot['id'])),
+          eligibleTeacherIds: eligible,
+          gradeId: gradeId,
+        ).requirement;
+        final repeatAllowed = n(effective['allow_same_day']) == 1;
+        final configuredDaily = n(effective['max_daily_lessons'], 2);
         final needsLateRepeat = RequiredRepeatPolicy.allowsLatePeriodRepeat(
-          requirement: req, section: section, activeDays: days,
+          requirement: effective, section: section, activeDays: days,
           sectionWeeklyDemand: total, lessonSlots: slots,
           subjectBlockedSlots: blockedRows,
         );

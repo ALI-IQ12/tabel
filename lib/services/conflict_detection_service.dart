@@ -439,6 +439,19 @@ class ConflictDetectionService {
       }
     }
 
+    final effectiveRules = {
+      for (final req in requirements)
+        (_int(req['section_id']), _int(req['subject_id'])): availabilityPolicy.forRequirement(
+          requirement: req,
+          dayIds: activeDayRankById.keys,
+          lessonSlotIds: lessonRankBySlotId.keys,
+          eligibleTeacherIds: teacherById.keys.where((id) =>
+              assignmentPolicy.isSubjectQualified(id, _int(req['subject_id'])) &&
+              assignmentPolicy.isGradeAllowed(id, _int(req['subject_id']),
+                  _int(sectionById[_int(req['section_id'])]?['grade_id'] ?? req['grade_id']))),
+          gradeId: _int(sectionById[_int(req['section_id'])]?['grade_id'] ?? req['grade_id']),
+        ),
+    };
     // مقارنة الحصص الفعلية مع الحصص المطلوبة لكل شعبة ومادة.
     final actual = <String, int>{};
     for (final entry in entries) {
@@ -473,9 +486,10 @@ class ConflictDetectionService {
         final availableSubjectSlots = activeLessonSlots.where((slot) =>
             !blockedSubjectSlots.contains('$subjectId:${_int(slot['id'])}')).length;
         final blockedCount = activeLessonSlots.length - availableSubjectSlots;
-        final repeatAllowed = _int(req['allow_same_day']) == 1;
-        final configuredSubjectDaily = _int(req['max_daily_lessons'], fallback: 2);
-        final necessaryLateRepeat = hasNecessaryLateRepeat(req);
+        final effective = effectiveRules[(sectionId, subjectId)]!.requirement;
+        final repeatAllowed = _int(effective['allow_same_day']) == 1;
+        final configuredSubjectDaily = _int(effective['max_daily_lessons'], fallback: 2);
+        final necessaryLateRepeat = hasNecessaryLateRepeat(effective);
         final subjectDailyLimit = repeatAllowed
             ? (configuredSubjectDaily > 0 ? configuredSubjectDaily : 1)
             : (necessaryLateRepeat ? 2 : 1);
@@ -599,9 +613,6 @@ class ConflictDetectionService {
     final dailyCounts = <String, int>{};
     final teacherDaySlots = <String, List<int>>{};
     final subjectDailyCounts = <String, int>{};
-    final requirementByKey = <String, Map<String, Object?>>{
-      for (final r in requirements) '${_int(r['section_id'])}:${_int(r['subject_id'])}': r,
-    };
     for (final entry in entries) {
       final teacherId = _nullableInt(entry['teacher_id']);
       if (teacherId == null) continue;
@@ -642,20 +653,7 @@ class ConflictDetectionService {
       if (weekly < 5) continue;
       final sectionId = _int(req['section_id']);
       final subjectId = _int(req['subject_id']);
-      final gradeId = _int(
-        sectionById[sectionId]?['grade_id'] ?? req['grade_id'],
-      );
-      final coverageDays = availabilityPolicy.coverageDays(
-        dayIds: activeDayRankById.keys,
-        lessonSlotIds: lessonRankBySlotId.keys,
-        eligibleTeacherIds: teacherById.keys.where(
-          (id) =>
-              assignmentPolicy.isSubjectQualified(id, subjectId) &&
-              assignmentPolicy.isGradeAllowed(id, subjectId, gradeId),
-        ),
-        gradeId: gradeId,
-        subjectId: subjectId,
-      );
+      final coverageDays = effectiveRules[(sectionId, subjectId)]!.coverageDays;
       for (final dayId in coverageDays) {
         final day = activeDayById[dayId]!;
         final key = '$sectionId:$subjectId:$dayId';
@@ -677,7 +675,7 @@ class ConflictDetectionService {
     }
     for (final item in subjectDailyCounts.entries) {
       final parts = item.key.split(':').map(int.parse).toList();
-      final req = requirementByKey['${parts[0]}:${parts[1]}'];
+      final req = effectiveRules[(parts[0], parts[1])]?.requirement;
       if (req == null) continue;
       final maxDaily = _int(req['max_daily_lessons'], fallback: 2);
       final repeatAllowed = _int(req['allow_same_day']) == 1;
