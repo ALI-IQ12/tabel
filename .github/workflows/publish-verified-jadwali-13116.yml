@@ -1,0 +1,61 @@
+name: Verify signed Jadwali Android 1.31.16 and stage it on the draft
+on:
+  push:
+    branches: [publish-jadwali-android-v1.31.16]
+    paths: [.github/workflows/publish-verified-jadwali-13116.yml]
+permissions:
+  contents: write
+jobs:
+  verify:
+    if: github.repository == 'ALI-IQ12/tabel'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify certificate, package, version and native engine
+        run: |
+          set -euo pipefail
+          apk='Jadwali-School-v1.31.16.apk'
+          cp "release/v1.31.16/$apk" "$apk"
+          echo "4aff0f4b1fbc5cd3cac846f3f456b57a78a69a7b7f4b657f33c5133e6348a53b  $apk" | sha256sum -c -
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+          "$signer" verify --verbose --print-certs "$apk" > verification.txt
+          test "$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' verification.txt)" = 235e3fb10e2ec7112eff80f1ec50dcc92f6caf6c17943cb98be6cf7805e4a541
+          grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' verification.txt
+          grep -F 'Verified using v3 scheme (APK Signature Scheme v3): true' verification.txt
+          "$(dirname "$signer")/aapt" dump badging "$apk" > package.txt
+          grep -F "package: name='iq.school.timetable' versionCode='112' versionName='1.31.16'" package.txt
+          unzip -Z1 "$apk" > entries.txt
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            grep -Fx "lib/$abi/libjadwali_highs.so" entries.txt
+            grep -Fx "lib/$abi/libapp.so" entries.txt
+          done
+      - name: Stage the APK after checking the matching Windows build and backup notice
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk='Jadwali-School-v1.31.16.apk'
+          url="repos/$GITHUB_REPOSITORY/releases/488180985"
+          check_draft() {
+            gh api "$url" | jq -e '
+              select(.draft and (.prerelease|not) and .tag_name=="v1.31.16" and
+                .target_commitish=="a78e2aaa77f08b157a077524f2ca596b3ca025f3" and
+                (.body|contains("تغيّر مفتاح توقيع أندرويد")) and
+                all(.assets[]; .state=="uploaded") and
+                any(.assets[]; .name=="Jadwali-School-v1.31.16-Windows-x64-Setup.exe" and .digest=="sha256:267279c21a1169977b0ad4ed9895d3bf086e2c3649d5dcce66bf34aaeeb2e0cd") and
+                ((.assets|length)==1 or ((.assets|length)==2 and any(.assets[]; .name=="Jadwali-School-v1.31.16.apk" and .digest=="sha256:4aff0f4b1fbc5cd3cac846f3f456b57a78a69a7b7f4b657f33c5133e6348a53b"))))
+              | .assets|length'
+          }
+          count=$(check_draft)
+          if [[ "$count" == 1 ]]; then
+            gh release upload v1.31.16 "$apk" --repo "$GITHUB_REPOSITORY"
+          fi
+          for n in {1..10}; do
+            if [[ "$(check_draft)" == 2 ]]; then exit 0; fi
+            sleep 3
+          done
+          exit 1
