@@ -1,4 +1,5 @@
 import 'subject_load_report.dart';
+import '../../services/subject_load_pdf.dart';
 import '../../core/editor_sheet.dart';
 import '../../services/schedule_comparison_service.dart';
 
@@ -489,6 +490,7 @@ class _ReportsPageState extends State<ReportsPage> {
           date = _date.text.trim(),
           manager = _manager.text.trim();
       final paper = _paper, orientation = _orientation;
+      final subjectLoad = _kind == 'subject_load';
       final schoolTimetable = _kind == 'timetable' && _scope == 'school';
       final layout = _kind == 'timetable' ? _layout(data) : null;
       final studio = schoolTimetable && _studioSchool ? details : null;
@@ -528,6 +530,12 @@ class _ReportsPageState extends State<ReportsPage> {
                 effectiveDate: date,
                 managerName: manager,
                 studio: studio,
+                pageFormat: size,
+              )
+            : subjectLoad
+            ? await const SubjectLoadPdf().build(
+                schoolName: school,
+                rows: rows,
                 pageFormat: size,
               )
             : await pdf.buildListReportPdf(

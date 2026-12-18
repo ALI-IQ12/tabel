@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:pdf/pdf.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iraqi_school_timetable/core/theme.dart';
 import 'package:iraqi_school_timetable/features/data_management/blocked_period_grid.dart';
@@ -7,7 +8,7 @@ import 'package:iraqi_school_timetable/features/timetable/constraint_explanation
 import 'package:iraqi_school_timetable/features/timetable/distribution_options.dart';
 import 'package:iraqi_school_timetable/features/timetable/schedule_dialog.dart';
 import 'package:iraqi_school_timetable/services/preflight_inspection_service.dart';
-import 'package:iraqi_school_timetable/services/pdf_report_service.dart';
+import 'package:iraqi_school_timetable/services/subject_load_pdf.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -36,14 +37,38 @@ void main() {
         ['الرياضيات', '0', '7', '0', '7'],
         ['المجموع', '3', '7', '5', '15'],
       ]);
-      final pdf = await PdfReportService().buildListReportPdf(
-        title: 'النصاب لكل صف ومادة',
+      final pdf = await const SubjectLoadPdf().build(
         schoolName: 'مدرسة الاختبار',
         rows: rows,
       );
       expect(String.fromCharCodes(pdf.take(4)), '%PDF');
     },
   );
+  test('long portrait report paginates sections and materials', () async {
+    final wide = subjectLoadRows(
+      sections: [
+        for (int i = 1; i <= 12; i++)
+          {'id': i, 'grade_name': 'الأول', 'section_name': 'شعبة $i'},
+      ],
+      subjects: [
+        for (int i = 1; i <= 27; i++) {'id': i, 'name': 'مادة $i'},
+      ],
+      requirements: [
+        {'section_id': 12, 'subject_id': 27, 'weekly_lessons': 5},
+      ],
+    );
+    expect(wide.last.last, '5');
+    final pdf = await const SubjectLoadPdf().build(
+      schoolName: 'مدرسة الاختبار',
+      rows: wide,
+      pageFormat: PdfPageFormat.a4,
+    );
+    expect(
+      RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(pdf)).length,
+      4,
+    );
+  });
+
   for (final dark in [true, false]) {
     testWidgets('narrow RTL controls and dialogs, dark=$dark', (tester) async {
       tester.view.physicalSize = const Size(320, 568);
