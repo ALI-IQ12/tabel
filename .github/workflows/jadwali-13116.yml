@@ -65,18 +65,21 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          test -n "$ANDROID_KEYSTORE_BASE64" && test -n "$ANDROID_KEY_ALIAS" || exit 1
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ANDROID_KEY_ALIAS" || -z "$ANDROID_STORE_PASSWORD" || -z "$ANDROID_KEY_PASSWORD" ]]; then
+            echo "::error::Configure the four Android signing secrets for the certificate used since 1.31.16."
+            exit 1
+          fi
           key=$(mktemp "$RUNNER_TEMP/jadwali.XXXXXXXX")
           trap 'rm -f "$key"' EXIT
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$key"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$key"
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           "$signer" sign --ks "$key" --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_STORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --out "$APK" app-release.apk
-      - name: Require the v1.31.15 certificate, application ID and upgrade code
+      - name: Require the v1.31.16 certificate, application ID and upgrade code
         run: |
           set -euo pipefail
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           "$signer" verify --verbose --print-certs "$APK" > verification.txt
-          test "$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' verification.txt)" = 38a29fc10c38613bc73719685f1f868a2543699c74f608acddb604123fdb12ee
+          test "$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' verification.txt)" = 235e3fb10e2ec7112eff80f1ec50dcc92f6caf6c17943cb98be6cf7805e4a541
           "$(dirname "$signer")/aapt" dump badging "$APK" > package.txt
           grep -F "package: name='iq.school.timetable' versionCode='112' versionName='1.31.16'" package.txt
           sha256sum "$APK"
