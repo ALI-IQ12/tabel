@@ -1,14 +1,15 @@
+import 'package:iraqi_school_timetable/services/load_report.dart';
 import 'package:flutter/material.dart';
 import 'package:pdf/pdf.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iraqi_school_timetable/core/theme.dart';
 import 'package:iraqi_school_timetable/features/data_management/blocked_period_grid.dart';
-import 'package:iraqi_school_timetable/features/reports/subject_load_report.dart';
+import 'package:iraqi_school_timetable/features/reports/load_report_preview.dart';
 import 'package:iraqi_school_timetable/features/timetable/constraint_explanation_dialog.dart';
 import 'package:iraqi_school_timetable/features/timetable/distribution_options.dart';
 import 'package:iraqi_school_timetable/features/timetable/schedule_dialog.dart';
 import 'package:iraqi_school_timetable/services/preflight_inspection_service.dart';
-import 'package:iraqi_school_timetable/services/subject_load_pdf.dart';
+import 'package:iraqi_school_timetable/services/load_report_pdf.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -37,7 +38,7 @@ void main() {
         ['الرياضيات', '0', '7', '0', '7'],
         ['المجموع', '3', '7', '5', '15'],
       ]);
-      final pdf = await const SubjectLoadPdf().build(
+      final pdf = await const LoadReportPdf().build(
         schoolName: 'مدرسة الاختبار',
         rows: rows,
       );
@@ -58,7 +59,7 @@ void main() {
       ],
     );
     expect(wide.last.last, '5');
-    final pdf = await const SubjectLoadPdf().build(
+    final pdf = await const LoadReportPdf().build(
       schoolName: 'مدرسة الاختبار',
       rows: wide,
       pageFormat: PdfPageFormat.a4,
@@ -68,6 +69,64 @@ void main() {
       4,
     );
   });
+
+  test(
+    'weekly loads and requirements keep deficits and overages separate',
+    () async {
+      final teachers = teacherLoadRows([
+        {
+          'teacher_name': 'سارة',
+          'target_load': 20,
+          'assigned_lessons': 17,
+          'remaining': 3,
+          'days_with_lessons': 4,
+          'gaps': 2,
+        },
+        {
+          'teacher_name': 'أحمد',
+          'target_load': 18,
+          'assigned_lessons': 20,
+          'overload': 2,
+          'days_with_lessons': 5,
+          'gaps': 1,
+        },
+      ]);
+      expect(teachers.last, ['المجموع', '38', '37', '3', '2', '–', '3']);
+      final requirements = requirementRows(
+        [
+          {
+            'section_id': 1,
+            'subject_id': 1,
+            'weekly_lessons': 1,
+            'grade_name': 'الأول',
+            'subject_name': 'العلوم',
+          },
+          {
+            'section_id': 2,
+            'subject_id': 1,
+            'weekly_lessons': 3,
+            'grade_name': 'الثاني',
+            'subject_name': 'العلوم',
+          },
+        ],
+        [
+          for (int i = 0; i < 2; i++) {'section_id': 1, 'subject_id': 1},
+        ],
+      );
+      expect(requirements.last, ['المجموع', '', '', '4', '2', '3']);
+      for (final item in [
+        (teachers, LoadReportKind.teachers),
+        (requirements, LoadReportKind.requirements),
+      ]) {
+        final bytes = await const LoadReportPdf().build(
+          kind: item.$2,
+          rows: item.$1,
+          schoolName: 'مدرستي',
+        );
+        expect(String.fromCharCodes(bytes.take(4)), '%PDF');
+      }
+    },
+  );
 
   for (final dark in [true, false]) {
     testWidgets('narrow RTL controls and dialogs, dark=$dark', (tester) async {
@@ -106,7 +165,7 @@ void main() {
                         if (blocked) toggled = slot['id'] as int;
                       },
                     ),
-                    SubjectLoadPreview(rows: rows),
+                    LoadReportPreview(rows: rows),
                   ],
                 );
               },
@@ -116,7 +175,7 @@ void main() {
       );
       await tester.tap(find.byKey(const ValueKey('block-1-2')));
       expect(toggled, 2);
-      await tester.ensureVisible(find.byType(SubjectLoadPreview));
+      await tester.ensureVisible(find.byType(LoadReportPreview));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       showConstraintExplanations(page, [], input: {});
