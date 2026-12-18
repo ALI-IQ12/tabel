@@ -53,6 +53,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Prepare Android Build Tools
+        run: |
+          if ! test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"
+          fi
       - uses: actions/download-artifact@v4
         with:
           name: android-build
@@ -72,14 +77,16 @@ jobs:
           key=$(mktemp "$RUNNER_TEMP/jadwali.XXXXXXXX")
           trap 'rm -f "$key"' EXIT
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$key"
-          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           "$signer" sign --ks "$key" --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_STORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --out "$APK" app-release.apk
       - name: Require the v1.31.16 certificate, application ID and upgrade code
         run: |
           set -euo pipefail
-          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          "$signer" verify --verbose --print-certs "$APK" > verification.txt
-          test "$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' verification.txt)" = 235e3fb10e2ec7112eff80f1ec50dcc92f6caf6c17943cb98be6cf7805e4a541
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" verify --verbose --print-certs-pem "$APK" > verification.txt
+          test "$(grep -c 'BEGIN CERTIFICATE' verification.txt)" = 1
+          openssl x509 -in verification.txt -outform DER -out cert.der
+          echo "235e3fb10e2ec7112eff80f1ec50dcc92f6caf6c17943cb98be6cf7805e4a541  cert.der" | sha256sum -c -
           "$(dirname "$signer")/aapt" dump badging "$APK" > package.txt
           grep -F "package: name='iq.school.timetable' versionCode='112' versionName='1.31.16'" package.txt
           sha256sum "$APK"
