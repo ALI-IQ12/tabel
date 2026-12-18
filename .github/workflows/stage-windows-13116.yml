@@ -1,0 +1,32 @@
+name: Attach verified Jadwali 1.31.16 installer to its draft
+on:
+  push:
+    branches: [publish-jadwali-android-v1.31.16]
+    paths: [.github/workflows/stage-windows-13116.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  stage:
+    if: github.repository == 'ALI-IQ12/tabel'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: jadwali-setup
+          run-id: 50337661641
+          github-token: ${{ github.token }}
+      - name: Verify tested Windows installer and attach to draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          release="repos/$repo/releases/488180985"
+          exe=Jadwali-School-v1.31.16-Windows-x64-Setup.exe
+          digest=267279c21a1169977b0ad4ed9895d3bf086e2c3649d5dcce66bf34aaeeb2e0cd
+          echo "$digest  $exe" | sha256sum -c -
+          gh api "$release" | jq -e '.draft and .tag_name=="v1.31.16" and .target_commitish=="1988e27456ba3c5476c83ec3eafd43b0323ab33e" and (.assets|length)==0'
+          gh release upload v1.31.16 "$exe" --repo "$repo"
+          gh api "$release" | jq -e --arg name "$exe" --arg digest "sha256:$digest" '.draft and any(.assets[]; .name==$name and .state=="uploaded" and .digest==$digest)'
