@@ -1,5 +1,6 @@
-import 'subject_load_report.dart';
-import '../../services/subject_load_pdf.dart';
+import 'load_report_preview.dart';
+import '../../services/load_report.dart';
+import '../../services/load_report_pdf.dart';
 import '../../core/editor_sheet.dart';
 import '../../services/schedule_comparison_service.dart';
 
@@ -419,6 +420,12 @@ class _ReportsPageState extends State<ReportsPage> {
     );
   }
 
+  LoadReportKind get _loadKind => switch (_kind) {
+    'workload' => LoadReportKind.teachers,
+    'requirements' => LoadReportKind.requirements,
+    _ => LoadReportKind.subjects,
+  };
+
   List<List<String>> _listReport(Map<String, Object?> data) {
     if (_kind == 'subject_load') {
       return subjectLoadRows(
@@ -434,44 +441,9 @@ class _ReportsPageState extends State<ReportsPage> {
         days: _rows(data, 'days'),
         slots: _rows(data, 'slots'),
       );
-      return [
-        [
-          'المعلم',
-          'النصاب',
-          'الموزع',
-          'المتبقي',
-          'الزيادة',
-          'أيام التدريس',
-          'الفجوات',
-        ],
-        for (final row in load)
-          [
-            for (final key in [
-              'teacher_name',
-              'target_load',
-              'assigned_lessons',
-              'remaining',
-              'overload',
-              'days_with_lessons',
-              'gaps',
-            ])
-              '${row[key] ?? ''}',
-          ],
-      ];
+      return teacherLoadRows(load);
     }
-    final entries = _rows(data, 'entries');
-    return [
-      ['الصف', 'الشعبة', 'المادة', 'المطلوب', 'الموزع', 'المتبقي'],
-      for (final req in _rows(data, 'requirements'))
-        [
-          '${req['grade_name'] ?? ''}',
-          '${req['section_name'] ?? ''}',
-          '${req['subject_name'] ?? ''}',
-          '${req['weekly_lessons']}',
-          '${entries.where((e) => e['section_id'] == req['section_id'] && e['subject_id'] == req['subject_id']).length}',
-          '${ReferenceTimetableLayout.number(req['weekly_lessons']) - entries.where((e) => e['section_id'] == req['section_id'] && e['subject_id'] == req['subject_id']).length}',
-        ],
-    ];
+    return requirementRows(_rows(data, 'requirements'), _rows(data, 'entries'));
   }
 
   Future<void> _export(
@@ -490,7 +462,7 @@ class _ReportsPageState extends State<ReportsPage> {
           date = _date.text.trim(),
           manager = _manager.text.trim();
       final paper = _paper, orientation = _orientation;
-      final subjectLoad = _kind == 'subject_load';
+      final loadKind = _loadKind;
       final schoolTimetable = _kind == 'timetable' && _scope == 'school';
       final layout = _kind == 'timetable' ? _layout(data) : null;
       final studio = schoolTimetable && _studioSchool ? details : null;
@@ -506,7 +478,10 @@ class _ReportsPageState extends State<ReportsPage> {
                 .toList()
           : _listReport(data);
       final reportColors = _kind == 'workload'
-          ? WorkloadReportPalette.colors(rows)
+          ? <int?>[
+              ...WorkloadReportPalette.colors(rows.sublist(0, rows.length - 1)),
+              null,
+            ]
           : const <int?>[];
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('report_manager', manager);
@@ -532,17 +507,10 @@ class _ReportsPageState extends State<ReportsPage> {
                 studio: studio,
                 pageFormat: size,
               )
-            : subjectLoad
-            ? await const SubjectLoadPdf().build(
+            : await const LoadReportPdf().build(
+                kind: loadKind,
                 schoolName: school,
                 rows: rows,
-                pageFormat: size,
-              )
-            : await pdf.buildListReportPdf(
-                title: title,
-                schoolName: school,
-                rows: rows,
-                rowColors: reportColors,
                 pageFormat: size,
               );
       } else if (format == 'csv') {
@@ -640,13 +608,13 @@ class _ReportsPageState extends State<ReportsPage> {
       _showFullSchool = false;
       _swapFirst = null;
     });
-    if (report != 'subject_load') {
+    if (_kind == 'timetable') {
       _scroll.jumpTo(0);
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final target = _exportKey.currentContext;
-      if (mounted && target != null && _kind == 'subject_load') {
+      if (mounted && target != null && _kind == report) {
         Scrollable.ensureVisible(target);
       }
     });
@@ -1552,7 +1520,11 @@ class _ReportsPageState extends State<ReportsPage> {
           _teacherId = teachers.firstOrNull?['id'] as int?;
         final school = _kind == 'timetable' && _scope == 'school';
         final individual = _kind == 'timetable' && !school;
-        final ready = _kind == 'subject_load'
+        final ready = _kind == 'workload'
+            ? teachers.isNotEmpty
+            : _kind == 'requirements'
+            ? _rows(data, 'requirements').isNotEmpty
+            : _kind == 'subject_load'
             ? sections.isNotEmpty && _rows(data, 'subjects').isNotEmpty
             : !individual ||
                   (_scope == 'teacher'
@@ -1814,7 +1786,7 @@ class _ReportsPageState extends State<ReportsPage> {
                           const SizedBox(height: 12),
                         ],
 
-                        if (_kind == 'subject_load') SizedBox(key: _exportKey),
+                        if (_kind != 'timetable') SizedBox(key: _exportKey),
                         if (!school || !_showFullSchool)
                           FilledButton.icon(
                             key: const ValueKey('report-open-export'),
@@ -1845,9 +1817,10 @@ class _ReportsPageState extends State<ReportsPage> {
                           StudioCard(
                             tone: StudioTone.teal,
                             padding: EdgeInsets.zero,
-                            child: _kind == 'subject_load'
-                                ? SubjectLoadPreview(rows: _listReport(data))
-                                : _listPreview(_listReport(data)),
+                            child: LoadReportPreview(
+                              rows: _listReport(data),
+                              kind: _loadKind,
+                            ),
                           ),
                       ],
                     );
@@ -1860,62 +1833,6 @@ class _ReportsPageState extends State<ReportsPage> {
       },
     ),
   );
-
-  Widget _listPreview(List<List<String>> rows) {
-    final scheme = Theme.of(context).colorScheme;
-    final workload = _kind == 'workload';
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: DataTable(
-        headingRowColor: WidgetStatePropertyAll(scheme.primaryContainer),
-        columns: rows.first
-            .map(
-              (s) => DataColumn(
-                label: Text(
-                  s,
-                  style: TextStyle(
-                    color: scheme.onPrimaryContainer,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-            )
-            .toList(),
-        rows: [
-          for (var i = 1; i < rows.length; i++)
-            DataRow(
-              color: WidgetStatePropertyAll(
-                workload
-                    ? _workloadRowColor(rows[i], scheme)
-                    : (i.isEven ? scheme.surfaceContainerLow : scheme.surface),
-              ),
-              cells: [
-                for (var c = 0; c < rows[i].length; c++)
-                  DataCell(
-                    Text(
-                      rows[i][c],
-                      style: TextStyle(
-                        fontWeight: workload && c == 0
-                            ? FontWeight.w800
-                            : FontWeight.normal,
-                        color: scheme.onSurface,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-        ],
-      ),
-    );
-  }
-
-  Color _workloadRowColor(List<String> row, ColorScheme colors) {
-    int read(int index) =>
-        int.tryParse(row[index].replaceAll('٬', '').trim()) ?? 0;
-    if (read(4) > 0) return colors.errorContainer.withValues(alpha: .55);
-    if (read(3) > 0) return colors.tertiaryContainer.withValues(alpha: .55);
-    return colors.primaryContainer.withValues(alpha: .48);
-  }
 }
 
 /// Keeps the columns aligned when the vertical list mounts one day at a time.

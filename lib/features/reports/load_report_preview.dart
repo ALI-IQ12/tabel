@@ -1,3 +1,6 @@
+import '../../services/load_report.dart';
+import '../../core/studio_cards.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../core/ui_helpers.dart';
@@ -46,21 +49,27 @@ List<List<String>> subjectLoadRows({
   return result;
 }
 
-class SubjectLoadPreview extends StatelessWidget {
-  const SubjectLoadPreview({super.key, required this.rows});
+class LoadReportPreview extends StatelessWidget {
+  const LoadReportPreview({
+    super.key,
+    required this.rows,
+    this.kind = LoadReportKind.subjects,
+  });
+  final LoadReportKind kind;
   final List<List<String>> rows;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final total = int.parse(rows.last.last);
+
     if (rows.length < 3 || rows.first.length < 3) {
-      return const Padding(
-        padding: EdgeInsets.all(16),
-        child: Text('أضف الصفوف والمواد في إعداد الجدول لعرض النصاب.'),
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text(kind.emptyMessage),
       );
     }
+    final total = int.parse(rows.last[kind.totalColumn(rows.first.length)]);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -68,10 +77,13 @@ class SubjectLoadPreview extends StatelessWidget {
           padding: const EdgeInsets.all(14),
           child: Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
-                  'النصاب لكل صف ومادة',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  kind.title,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
               const SizedBox(width: 6),
@@ -107,22 +119,40 @@ class SubjectLoadPreview extends StatelessWidget {
                     .clamp(63.0 * scale, 180.0 * scale);
             final height = 48.0 * scale;
             Widget cell(int i, int j) {
-              final sum = i == rows.length - 1 || j == rows.first.length - 1;
+              final footer = i == rows.length - 1;
+              final tone = kind.tone(j, rows.first.length, rows[i][j]);
+              final ink = switch (tone) {
+                LoadCell.highlight => StudioTone.teal.ink(context),
+                LoadCell.remaining => StudioTone.gold.ink(context),
+                LoadCell.over => colors.error,
+                LoadCell.normal => null,
+              };
               final heading = i == 0;
               final label = rows[i][j];
               return Container(
-                width: j == 0 ? firstWidth : cellWidth,
+                width: j == 0
+                    ? firstWidth
+                    : kind == LoadReportKind.requirements &&
+                          j == 2 &&
+                          cellWidth < 116
+                    ? 116
+                    : cellWidth,
                 height: height,
                 alignment: Alignment.center,
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                 decoration: BoxDecoration(
-                  color: heading
-                      ? colors.primary
-                      : sum
-                      ? colors.primary.withValues(alpha: .11)
-                      : i.isEven
-                      ? colors.surfaceContainerLow
-                      : colors.surface,
+                  color: heading || footer
+                      ? (tone == LoadCell.highlight
+                            ? const Color(0xff08736a)
+                            : footer
+                            ? const Color(0xff212554)
+                            : const Color(0xff5146ce))
+                      : ink?.withValues(alpha: .1) ??
+                            (j == 0
+                                ? colors.primary.withValues(alpha: .08)
+                                : i.isEven
+                                ? colors.surfaceContainerLow
+                                : colors.surface),
                   border: BorderDirectional(
                     bottom: BorderSide(color: colors.outlineVariant),
                     end: BorderSide(color: colors.outlineVariant),
@@ -138,14 +168,12 @@ class SubjectLoadPreview extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 12,
                       height: 1.45,
-                      fontWeight: sum || heading || j == 0
+                      fontWeight: footer || ink != null || heading || j == 0
                           ? FontWeight.w700
                           : FontWeight.w500,
-                      color: heading
-                          ? colors.onPrimary
-                          : sum
-                          ? colors.primary
-                          : colors.onSurface,
+                      color: heading || footer
+                          ? Colors.white
+                          : ink ?? colors.onSurface,
                     ),
                   ),
                 ),
@@ -180,12 +208,16 @@ class SubjectLoadPreview extends StatelessWidget {
                     ),
                   ],
                 ),
-                if (firstWidth + cellWidth * (rows.first.length - 1) >
+                if (firstWidth +
+                        cellWidth * (rows.first.length - 1) +
+                        (kind == LoadReportKind.requirements && cellWidth < 116
+                            ? 116 - cellWidth
+                            : 0) >
                     bounds.maxWidth + .1)
                   Padding(
                     padding: const EdgeInsets.all(10),
                     child: Text(
-                      'مرّر أفقيًا لعرض بقية الصفوف والمجموع',
+                      'مرّر أفقيًا لعرض بقية الأعمدة',
                       style: theme.textTheme.bodySmall,
                     ),
                   ),

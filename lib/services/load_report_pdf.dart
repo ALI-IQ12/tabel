@@ -5,23 +5,26 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:pdf_text_shaper/pdf_text_shaper.dart';
 
-/// Print the same curriculum matrix as the preview. Split wide schools into
+import 'load_report.dart';
+
+/// Print the same load matrix as the preview. Split wide schools into
 /// groups of columns, repeating identifiers and whole-school totals on each.
-class SubjectLoadPdf {
-  const SubjectLoadPdf();
+class LoadReportPdf {
+  const LoadReportPdf();
 
   Future<Uint8List> build({
     required String schoolName,
     required List<List<String>> rows,
     PdfPageFormat? pageFormat,
+    LoadReportKind kind = LoadReportKind.subjects,
   }) async {
     if (rows.length < 3 ||
         rows.first.length < 3 ||
         rows.any((r) => r.length != rows.first.length)) {
-      throw ArgumentError('يلزم تحديد المواد والصفوف قبل طباعة النصاب.');
+      throw ArgumentError(kind.emptyMessage);
     }
     final format = pageFormat ?? PdfPageFormat.a4.landscape;
-    final pdf = pw.Document(title: 'النصاب لكل صف ومادة', author: schoolName);
+    final pdf = pw.Document(title: kind.title, author: schoolName);
     final logo = pw.MemoryImage(
       (await rootBundle.load('assets/app_icon/jadwali_icon_06.png')).buffer
           .asUint8List(),
@@ -58,11 +61,11 @@ class SubjectLoadPdf {
       final sumWidth = math.min(90.0, width * .13);
       final dataWidth = width - labelWidth - sumWidth;
       final count = rows.first.length - 2;
-      final subjects = rows.length - 2;
+      final rowCount = rows.length - 2;
       final xPages = (count / math.max(1, (dataWidth / 56).floor())).ceil();
-      final yPages = (subjects / math.max(1, ((height - 173) / 27).floor()))
+      final yPages = (rowCount / math.max(1, ((height - 173) / 27).floor()))
           .ceil();
-      final perPage = (subjects / yPages).ceil();
+      final perPage = (rowCount / yPages).ceil();
       final perGroup = (count / xPages).ceil();
       final pageCount = xPages * yPages;
       final rowHeight = math.min(46.0, (height - 173) / perPage);
@@ -114,7 +117,11 @@ class SubjectLoadPdf {
               padding: pw.EdgeInsets.symmetric(horizontal: 14 * scale),
               child: pw.Row(
                 children: [
-                  text(rows.last.last, 23, teal),
+                  text(
+                    rows.last[kind.totalColumn(rows.first.length)],
+                    23,
+                    teal,
+                  ),
                   pw.SizedBox(width: 10 * scale),
                   pw.Expanded(child: text('إجمالي الحصص الأسبوعية', 11, teal)),
                 ],
@@ -128,7 +135,7 @@ class SubjectLoadPdf {
                 children: [
                   pw.SizedBox(
                     height: 32 * scale,
-                    child: text('النصاب لكل صف ومادة', 21, navy),
+                    child: text(kind.title, 21, navy),
                   ),
                   pw.SizedBox(
                     height: 24 * scale,
@@ -145,7 +152,7 @@ class SubjectLoadPdf {
 
       for (var y = 0; y < yPages; y++) {
         final firstRow = y * perPage + 1;
-        final endRow = math.min(subjects + 1, firstRow + perPage);
+        final endRow = math.min(rowCount + 1, firstRow + perPage);
         for (var x = 0; x < xPages; x++) {
           final first = x * perGroup + 1;
           final end = math.min(count + 1, first + perGroup);
@@ -153,32 +160,42 @@ class SubjectLoadPdf {
           final colWidth = dataWidth / (end - first);
           pw.Widget cell(int r, int c) {
             final header = r == 0, footer = r == rows.length - 1;
-            final label = c == 0, sum = c == rows.first.length - 1;
+            final label = c == 0, last = c == rows.first.length - 1;
             final value = rows[r][c];
-            final background = header
-                ? (sum ? teal : purple)
-                : footer
-                ? (sum ? teal : navy)
-                : label
-                ? labelFill
-                : sum
-                ? mint
-                : r.isEven
-                ? alternate
-                : white;
+            final tone = kind.tone(c, rows.first.length, value);
+            final strong = tone != LoadCell.normal;
+            final accent = tone == LoadCell.highlight;
+            final background = header || footer
+                ? (accent
+                      ? teal
+                      : header
+                      ? purple
+                      : navy)
+                : switch (tone) {
+                    LoadCell.highlight => mint,
+                    LoadCell.remaining => const PdfColor.fromInt(0xfffff2d6),
+                    LoadCell.over => const PdfColor.fromInt(0xffffe4e3),
+                    LoadCell.normal =>
+                      label
+                          ? labelFill
+                          : r.isEven
+                          ? alternate
+                          : white,
+                  };
             final ink = header || footer
                 ? white
-                : sum
-                ? teal
-                : value == '0'
-                ? muted
-                : navy;
+                : switch (tone) {
+                    LoadCell.highlight => teal,
+                    LoadCell.remaining => const PdfColor.fromInt(0xff885000),
+                    LoadCell.over => const PdfColor.fromInt(0xffb62938),
+                    LoadCell.normal => value == '0' ? muted : navy,
+                  };
             final h = header || footer ? 38.0 : rowHeight;
             return pw.Container(
               width:
                   (label
                       ? labelWidth
-                      : sum
+                      : last
                       ? sumWidth
                       : colWidth) *
                   scale,
@@ -195,16 +212,18 @@ class SubjectLoadPdf {
                 horizontal: 5 * scale,
                 vertical: 2 * scale,
               ),
-              child: text(
-                value,
-                header || footer
-                    ? 13
-                    : label
-                    ? textSize - .6
-                    : textSize,
-                ink,
-                strong: header || footer || sum || label,
-              ),
+              child: value.isEmpty
+                  ? null
+                  : text(
+                      value,
+                      header || footer
+                          ? 13
+                          : label
+                          ? textSize - .6
+                          : textSize,
+                      ink,
+                      strong: header || footer || strong || label,
+                    ),
             );
           }
 
@@ -247,7 +266,7 @@ class SubjectLoadPdf {
                         pw.Spacer(),
                         text(
                           xPages > 1 || yPages > 1
-                              ? 'المجاميع تشمل كل الصفوف والمواد'
+                              ? 'المجاميع تشمل جميع الصفحات'
                               : 'جدولي المدرسي',
                           10,
                           muted,
