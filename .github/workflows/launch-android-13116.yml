@@ -1,0 +1,55 @@
+name: Clean install and launch of signed Jadwali 1.31.16 on Android
+on:
+  push:
+    branches: [publish-jadwali-android-v1.31.16]
+    paths: [.github/workflows/launch-android-13116.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Prepare Android emulator and validate exact APK
+        run: |
+          set -euo pipefail
+          echo '4aff0f4b1fbc5cd3cac846f3f456b57a78a69a7b7f4b657f33c5133e6348a53b  release/v1.31.16/Jadwali-School-v1.31.16.apk' | sha256sum -c -
+          if [ ! -w /dev/kvm ]; then sudo setfacl -m u:"$USER":rw /dev/kvm; fi
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "platform-tools" "system-images;android-30;default;x86_64"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n clean116 -k "system-images;android-30;default;x86_64" --device pixel
+      - name: Verify installation, foreground activity and persistent process
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" @clean116 -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..80}; do
+            if ! kill -0 "$pid" 2>/dev/null; then tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; fi
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; then break; fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1
+          adb shell input keyevent 82
+          adb install --no-streaming release/v1.31.16/Jadwali-School-v1.31.16.apk
+          adb shell dumpsys package iq.school.timetable > info.txt
+          grep -F 'versionName=1.31.16' info.txt
+          grep -F 'versionCode=112 ' info.txt
+          adb shell am start -W -n iq.school.timetable/.MainActivity
+          sleep 15
+          adb exec-out screencap -p > launch.png
+          adb shell pidof iq.school.timetable
+          adb shell dumpsys activity activities > activities.txt
+          grep 'mResumedActivity.*iq.school.timetable' activities.txt
+          if adb logcat -b crash -d | grep -F 'Process: iq.school.timetable,'; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Jadwali-Android-116-launch
+          path: launch.png
+          retention-days: 7
+          if-no-files-found: error
