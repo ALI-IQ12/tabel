@@ -21,9 +21,15 @@ jobs:
           apk='Jadwali-School-v1.31.16.apk'
           cp "release/v1.31.16/$apk" "$apk"
           echo "4aff0f4b1fbc5cd3cac846f3f456b57a78a69a7b7f4b657f33c5133e6348a53b  $apk" | sha256sum -c -
-          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
-          "$signer" verify --verbose --print-certs "$apk" > verification.txt
-          test "$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' verification.txt)" = 235e3fb10e2ec7112eff80f1ec50dcc92f6caf6c17943cb98be6cf7805e4a541
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          if ! test -x "$signer"; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"
+          fi
+          "$signer" verify --verbose --print-certs-pem "$apk" > verification.txt
+          head -n 11 verification.txt
+          test "$(grep -c 'BEGIN CERTIFICATE' verification.txt)" = 1
+          openssl x509 -in verification.txt -outform DER -out cert.der
+          echo "235e3fb10e2ec7112eff80f1ec50dcc92f6caf6c17943cb98be6cf7805e4a541  cert.der" | sha256sum -c -
           grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' verification.txt
           grep -F 'Verified using v3 scheme (APK Signature Scheme v3): true' verification.txt
           "$(dirname "$signer")/aapt" dump badging "$apk" > package.txt
