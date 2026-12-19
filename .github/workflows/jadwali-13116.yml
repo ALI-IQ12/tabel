@@ -1,7 +1,7 @@
-name: Jadwali 1.31.16 verified builds
+name: Jadwali verified release builds
 on:
   push:
-    branches: [jadwali-v1.31.16]
+    branches: ['jadwali-v[0-9]+.[0-9]+.[0-9]+']
     paths:
       - '.github/workflows/jadwali-13116.yml'
       - 'android/**'
@@ -11,13 +11,13 @@ on:
       - 'assets/**'
 permissions:
   contents: read
-env:
-  APK: Jadwali-School-v1.31.16.apk
-  INSTALLER: Jadwali-School-v1.31.16-Windows-x64-Setup.exe
 jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      code: ${{ steps.release.outputs.code }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -26,10 +26,25 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Validate the release branch and Android upgrade code
+        id: release
+        run: |
+          set -euo pipefail
+          release=$(grep '^version:' pubspec.yaml)
+          [[ "$release" =~ ^version:[[:blank:]]+([0-9]+\.[0-9]+\.[0-9]+)\+([1-9][0-9]{0,9})[[:blank:]]*$ ]]
+          version=${BASH_REMATCH[1]}
+          code=${BASH_REMATCH[2]}
+          [[ "$GITHUB_REF_NAME" == "jadwali-v$version" ]]
+          if [[ "$version" == 1.31.16 ]]; then
+            [[ "$code" == 112 ]]
+          else
+            [[ "$(printf '%s\n' 1.31.16 "$version" | sort -V | head -1)" == 1.31.16 ]]
+            (( code > 112 && code <= 2100000000 ))
+          fi
+          printf 'version=%s\ncode=%s\n' "$version" "$code" >> "$GITHUB_OUTPUT"
       - name: Prepare Android and Flutter
         run: |
           set -euo pipefail
-          grep -Fx 'version: 1.31.16+112' pubspec.yaml
           git clone --depth 1 --branch 3.47.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = abaf9c523780a608bd46686fd5e53740a07077f8
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
@@ -50,6 +65,11 @@ jobs:
           retention-days: 1
   sign:
     needs: android
+    if: github.event_name == 'push' && github.repository_id == '1427440198'
+    env:
+      VERSION_NAME: ${{ needs.android.outputs.version }}
+      VERSION_CODE: ${{ needs.android.outputs.code }}
+      APK: Jadwali-School-v${{ needs.android.outputs.version }}.apk
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -58,27 +78,33 @@ jobs:
           if ! test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"
           fi
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: android-build
+      - name: Check the application ID and version before accessing the signing key
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app-release.apk > input.txt
+          grep -F "package: name='iq.school.timetable' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" input.txt
       - name: Sign using the existing Android release key
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          JADWALI_ANDROID_KEYSTORE_BASE64: ${{ secrets.JADWALI_ANDROID_KEYSTORE_BASE64 }}
+          JADWALI_ANDROID_PASSWORD: ${{ secrets.JADWALI_ANDROID_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
-          if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ANDROID_KEY_ALIAS" || -z "$ANDROID_STORE_PASSWORD" || -z "$ANDROID_KEY_PASSWORD" ]]; then
-            echo "::error::Configure the four Android signing secrets for the certificate used since 1.31.16."
+          if [[ -z "$JADWALI_ANDROID_KEYSTORE_BASE64" || -z "$JADWALI_ANDROID_PASSWORD" ]]; then
+            echo "::error::Set JADWALI_ANDROID_KEYSTORE_BASE64 and JADWALI_ANDROID_PASSWORD in Actions secrets."
             exit 1
           fi
           key=$(mktemp "$RUNNER_TEMP/jadwali.XXXXXXXX")
           trap 'rm -f "$key"' EXIT
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$key"
+          printf '%s' "$JADWALI_ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$key"
+          unset JADWALI_ANDROID_KEYSTORE_BASE64
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          "$signer" sign --ks "$key" --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_STORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --out "$APK" app-release.apk
+          "$signer" sign --ks "$key" --ks-type PKCS12 --ks-key-alias jadwali \
+            --ks-pass env:JADWALI_ANDROID_PASSWORD --key-pass env:JADWALI_ANDROID_PASSWORD \
+            --out "$APK" app-release.apk
       - name: Require the v1.31.16 certificate, application ID and upgrade code
         run: |
           set -euo pipefail
@@ -88,9 +114,9 @@ jobs:
           openssl x509 -in verification.txt -outform DER -out cert.der
           echo "235e3fb10e2ec7112eff80f1ec50dcc92f6caf6c17943cb98be6cf7805e4a541  cert.der" | sha256sum -c -
           "$(dirname "$signer")/aapt" dump badging "$APK" > package.txt
-          grep -F "package: name='iq.school.timetable' versionCode='112' versionName='1.31.16'" package.txt
+          grep -F "package: name='iq.school.timetable' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" package.txt
           sha256sum "$APK"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: jadwali-android
           path: ${{ env.APK }}
@@ -150,7 +176,9 @@ jobs:
       - name: تثبيت الملف واختبار تشغيل جدولي وقاعدة البيانات ومحرك التوزيع
         id: verify
         run: |
-          $installer = (Resolve-Path "windows/installer-output/$env:INSTALLER").Path
+          $version = $env:GITHUB_REF_NAME -replace '^jadwali-v', ''
+          "INSTALLER=Jadwali-School-v$version-Windows-x64-Setup.exe" >> $env:GITHUB_ENV
+          $installer = (Resolve-Path "windows/installer-output/Jadwali-School-v$version-Windows-x64-Setup.exe").Path
           $dir = "$env:RUNNER_TEMP\Jadwali"
           $setup = Start-Process $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=""$dir""" -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "Installer returned $($setup.ExitCode)" }
