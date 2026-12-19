@@ -1,10 +1,11 @@
 ﻿#define AppExe "iraqi_school_timetable.exe"
-#define Version "1.31.16"
+#define FullVersion GetVersionNumbersString(AddBackslash(SourcePath) + "..\build\windows\x64\runner\Release\" + AppExe)
+#define Version Copy(FullVersion, 1, RPos(".", FullVersion) - 1)
 [Setup]
 AppId=iq.school.timetable
 AppName=جدولي
 AppVersion={#Version}
-VersionInfoVersion={#Version}.112
+VersionInfoVersion={#FullVersion}
 VersionInfoProductName=Jadwali
 DefaultDirName={localappdata}\Programs\Jadwali
 PrivilegesRequired=lowest
