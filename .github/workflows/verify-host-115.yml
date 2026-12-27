@@ -14,15 +14,15 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 9b9384ba089dd9ceac6ab39f770ded511d15a0fc
+          ref: 1ca82cfe107705c108de3206d9290c9e5b04c15d
           persist-credentials: false
       - name: Verify native solver build origins
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '9b9384ba089dd9ceac6ab39f770ded511d15a0fc'
-          gh api repos/ALI-IQ12/tabel/actions/runs/52169272287 --jq .head_sha | grep -Fx 'c99062c0abd90f4d40ff52bf8ba236d068da354a'
+          test "$(git rev-parse HEAD)" = '1ca82cfe107705c108de3206d9290c9e5b04c15d'
+          gh api repos/ALI-IQ12/tabel/actions/runs/52170167495 --jq .head_sha | grep -Fx '1ca82cfe107705c108de3206d9290c9e5b04c15d'
           gh api repos/ALI-IQ12/tabel/actions/runs/52168676717 --jq .head_sha | grep -Fx 'b239359b09e4e9a542b8a804b1003e78ccac55e5'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -30,7 +30,7 @@ jobs:
           pattern: cpsat-*
           merge-multiple: false
           github-token: ${{ github.token }}
-          run-id: 52169272287
+          run-id: 52170167495
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           path: libs/host
