@@ -30,7 +30,7 @@ jobs:
           if [[ ! -e "$platform" || ! -x "$tools/d8" ]]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0" "platforms;android-35"
           fi
-          if ! command -v convert >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y imagemagick; fi
+          
           unzip -p update.apk lib/x86_64/libjadwali_cpsat.so > libjadwali_cpsat.so
           cat > probe.c <<'EOF'
           #include <assert.h>
@@ -75,7 +75,7 @@ jobs:
           public class Copy extends Activity {
             public void onCreate(Bundle b) {
               super.onCreate(b);
-              getWindow().getDecorView().postDelayed(() -> {
+              getWindow().getDecorView().postDelayed(new Runnable() { @Override public void run() {
                 String mode = getIntent().getStringExtra("mode");
                 try {
                   final Uri uri = Uri.parse("content://qa.fixture.provider/backup.json");
@@ -88,12 +88,12 @@ jobs:
                   } else {
                     ClipData clip = "uri".equals(mode)
                        ? ClipData.newUri(getContentResolver(),"test",uri)
-                       : ClipData.newPlainText("test",new String(Echo.data(this),"UTF-8"));
+                       : ClipData.newPlainText("test",new String(Echo.data(Copy.this),"UTF-8"));
                     getSystemService(ClipboardManager.class).setPrimaryClip(clip);
                   }
                 } catch (Exception e) { throw new RuntimeException(e); }
                 finish();
-              },500);
+              }},500);
             }
           }
           EOF
@@ -258,7 +258,7 @@ jobs:
           adb shell pidof "$app"
           adb shell dumpsys window displays | grep 'mCurrentFocus=.*iq.school.timetable'
           for name in clean preview imported restored menu backup clipbtn text uri archive confirm removed; do
-            convert "$name.png" -resize 390x -colors 196 -depth 8 "small-$name.png"
+            if command -v convert >/dev/null; then convert "$name.png" -resize 390x -colors 196 -depth 8 "small-$name.png"; else cp "$name.png" "small-$name.png"; fi
             printf 'SCREEN_%s_START\n' "$name"
             base64 -w 5000 "small-$name.png"
             printf 'SCREEN_%s_END\n' "$name"
