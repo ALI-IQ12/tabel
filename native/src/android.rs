@@ -205,17 +205,21 @@ fn pick_backup(e: &mut JNIEnv, activity: &JObject) -> Jr<()> {
     )?;
     Ok(())
 }
+enum BackupInput {
+    Text(String),
+    Problem(&'static str),
+}
 fn import(
     e: &mut JNIEnv,
     activity: &JObject,
     clipboard: bool,
     initial: bool,
-) -> Jr<Option<String>> {
+) -> Jr<Option<BackupInput>> {
     if clipboard {
         let raw = e.call_method(activity, "clipboardBackup", "()Ljava/lang/String;", &[])?.l()?;
         if !raw.is_null() {
             let value: String = e.get_string(&JString::from(raw))?.into();
-            return Ok(Some(value));
+            return Ok(Some(BackupInput::Text(value)));
         }
     }
     // Android can recreate the activity while DocumentsUI is in front.
@@ -241,7 +245,7 @@ fn import(
     );
     let s: String = e.get_string(&scheme)?.into();
     if s != "content" {
-        return Ok(Some(String::new()));
+        return Ok(Some(BackupInput::Problem("اختر ملف النسخة من «استعادة نسخة احتياطية».")));
     }
     let cr = e
         .call_method(
@@ -260,10 +264,10 @@ fn import(
         )?
         .l()?;
     if stream.is_null() {
-        return Ok(Some(String::new()));
+        return Ok(Some(BackupInput::Problem("تعذّرت قراءة الملف المحدد. تأكد من توفره على الجهاز.")));
     }
     let bytes = e.new_byte_array(16384)?;
-    let read = (|| -> Jr<Vec<u8>> {
+    let read = (|| -> Jr<BackupInput> {
         let mut result = Vec::new();
         let mut chunk = [0i8; 16384];
         loop {
@@ -274,18 +278,21 @@ fn import(
                 break;
             }
             if result.len() + n as usize > 15_000_000 {
-                return Ok(Vec::new());
+                return Ok(BackupInput::Problem("حجم الملف يتجاوز ١٥ ميغابايت."));
             }
             e.get_byte_array_region(&bytes, 0, &mut chunk[..n as usize])?;
             result.extend(chunk[..n as usize].iter().map(|&x| x as u8));
         }
-        Ok(result)
+        Ok(match String::from_utf8(result) {
+            Ok(data) => BackupInput::Text(data),
+            Err(_) => BackupInput::Problem("ترميز الملف غير مدعوم. اختر ملف JSON الأصلي بترميز UTF-8."),
+        })
     })();
     if read.is_err() {
         let _ = e.exception_clear();
     }
     e.call_method(&stream, "close", "()V", &[])?;
-    Ok(Some(String::from_utf8(read?).unwrap_or_default()))
+    Ok(Some(read?))
 }
 // Android's text editor owns composition and selection. There is no
 // NativeActivity resume event when a dialog closes. Only poll while editing,
@@ -368,14 +375,13 @@ fn system(
                     return Ok(());
                 }
             };
-            if let Some(s) = input {
-                if s.is_empty() || s.len() > 15_000_000 {
-                    ui.message("النسخة فارغة أو غير مقروءة أو تتجاوز ١٥ ميغابايت.")
-                } else {
-                    ui.import(&s)
-                }
-            } else if clipboard {
-                ui.message("لم أجد نسخة في الحافظة. انسخ نص JSON أو اختر الملف من الاستعادة.")
+            match input {
+                Some(BackupInput::Text(s)) if s.len() > 15_000_000 =>
+                    ui.message("حجم النسخة يتجاوز ١٥ ميغابايت."),
+                Some(BackupInput::Text(s)) => ui.import(&s),
+                Some(BackupInput::Problem(message)) => ui.message(message),
+                None if clipboard => ui.message("لم أجد نسخة في الحافظة. انسخ نص JSON أو اختر الملف من الاستعادة."),
+                None => {}
             }
         }
         if resumed {
@@ -563,7 +569,7 @@ fn android_main(app: AndroidApp) {
     if !status.is_empty() {
         ui.message(&status);
     }
-    if !saved.is_empty() && crate::backup::load(&saved).is_err() {
+    if !saved.is_empty() && ui.load_failed {
         if let Ok(recovery) = local.previous() {
             ui.import(&recovery)
         }
@@ -572,6 +578,7 @@ fn android_main(app: AndroidApp) {
     let (mut shown, mut quit, mut draw, mut first) = (false, false, true, true);
     let (mut viewport, mut touch) = (Viewport::default(), None::<Touch>);
     let mut deadline = None::<Instant>;
+    let mut previous_toast = String::new();
     let mut last_motion = 0_i64;
     let mut speed = (0_f32, 0_f32);
     let mut held = None::<(String, Instant)>;
@@ -917,8 +924,9 @@ fn android_main(app: AndroidApp) {
                         img.fill_rect(rect, &paint, tiny_skia::Transform::identity(), None);
                     }
                 }
-                if !ui.toast.is_empty() && deadline.is_none() {
-                    deadline = Some(Instant::now() + Duration::from_secs(3))
+                if ui.toast != previous_toast {
+                    previous_toast.clone_from(&ui.toast);
+                    deadline = (!ui.toast.is_empty()).then(|| Instant::now() + Duration::from_secs(if ui.toast.chars().count() > 46 { 6 } else { 3 }))
                 }
                 if let Ok(mut buf) = win.lock(None) {
                     if let Some(lines) = buf.lines() {

@@ -55,6 +55,7 @@ pub struct Native {
     pub(crate) old_scroll: (f32, f32),
     pub(crate) hits: Vec<(R, String)>,
     pub(crate) toast: String,
+    pub(crate) load_failed: bool,
     pub outgoing: Option<Download>,
     pub request_import: bool,
     pub request_picker: bool,
@@ -91,6 +92,7 @@ impl Native {
         let mut init = clock();
         init.v = saved.into();
         if let Err(e) = obj.app.act(&init) {
+            obj.load_failed = true;
             obj.toast = e;
             init.v.clear();
             let _ = obj.app.act(&init);
@@ -1005,9 +1007,22 @@ impl Native {
             return self.render(f, w, h, scale);
         }
         if !self.toast.is_empty() {
-            let r = R(19., h - 143., w - 38., 44.);
+            let mut message = String::new();
+            let mut used = 0;
+            let width = ((w - 60.) / 7.).max(18.) as usize;
+            for word in self.toast.split_whitespace() {
+                let n = word.chars().count();
+                if used != 0 {
+                    if used + 1 + n > width { message.push('\n'); used=0; }
+                    else { message.push(' '); used += 1; }
+                }
+                message.push_str(word);
+                used += n;
+            }
+            let height = 44. + (message.lines().count().saturating_sub(1).min(3) * 21) as f32;
+            let r = R(19., h - 99. - height, w - 38., height);
             b.fill(r, 14., INK);
-            b.mid(r.pad(8.), &self.toast, 12., WHITE, false);
+            b.mid(r.pad(8.), &message, 12., WHITE, false);
             b.hit(r, "")
         }
         if !self.dropdown.is_empty() {
