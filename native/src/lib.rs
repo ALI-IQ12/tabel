@@ -2418,8 +2418,14 @@ mod engine_tests {
         }
         press(&mut ui, &mut fonts, "open:confirm:delete:teacher:1");
         press(&mut ui, &mut fonts, "delete:teacher:1");
+        // Teacher 1 has the pinned lesson. Even confirmation cannot remove it.
+        assert_eq!(ui.app.a(), &school);
+        ui.dispatch("back");
+        ui.dispatch("nav:teachers");
+        press(&mut ui, &mut fonts, "open:confirm:delete:teacher:0");
+        press(&mut ui, &mut fonts, "delete:teacher:0");
         assert_eq!(ui.app.a().teachers.len() + 1, school.teachers.len());
-        assert_eq!(ui.app.a().teachers[0].name, school.teachers[0].name);
+        assert_eq!(ui.app.a().teachers[0].name, school.teachers[1].name);
         ui.dispatch("undo");
         assert_eq!(ui.app.a(), &school);
     }
