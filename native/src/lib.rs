@@ -2400,6 +2400,30 @@ mod engine_tests {
             assert_eq!(ui.app.a(), &before);
         }
     }
+    #[test]
+    fn teacher_delete_label_requires_confirmation_and_supports_cancel() {
+        let mut ui = Native::new("");
+        let mut fonts = render::Fonts::default();
+        ui.dispatch("nav:teachers");
+        let school = ui.app.a().clone();
+        assert!(school.teachers.len() >= 2);
+        for dark in [false, true] {
+            ui.app.db.dark = dark;
+            ui.dispatch("nav:teachers");
+            press(&mut ui, &mut fonts, "open:confirm:delete:teacher:1");
+            assert_eq!(ui.app.modal, "confirm:delete:teacher:1");
+            assert_eq!(ui.app.a(), &school);
+            ui.dispatch("back");
+            assert_eq!(ui.app.a(), &school);
+        }
+        press(&mut ui, &mut fonts, "open:confirm:delete:teacher:1");
+        press(&mut ui, &mut fonts, "delete:teacher:1");
+        assert_eq!(ui.app.a().teachers.len() + 1, school.teachers.len());
+        assert_eq!(ui.app.a().teachers[0].name, school.teachers[0].name);
+        ui.dispatch("undo");
+        assert_eq!(ui.app.a(), &school);
+    }
+
     fn press(ui: &mut Native, fonts: &mut render::Fonts, action: &str) {
         // Drive the actual hit targets, including controls below the fold.
         ui.drag(0., 10000.);
