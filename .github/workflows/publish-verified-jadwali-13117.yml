@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 10
     env:
       APK: Jadwali-School-v1.31.17.apk
-      SHA256_APK: 431300b24ca49b660012700caa71b0ed2d37b2412a85c9dd06a4eadacf944c4c
+      SHA256_APK: d893778a7a6de4b0583d917644ce58ffd4fe7f39710387250d2f5fd7e5f92605
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -40,7 +40,7 @@ jobs:
             grep -Fx "lib/$abi/libjadwali_highs.so" entries.txt
             grep -Fx "lib/$abi/libjadwali.so" entries.txt
           done
-      - name: Attach this APK only to the matching empty draft
+      - name: Attach this APK only to the matching unpublished draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -48,9 +48,10 @@ jobs:
           url="repos/$GITHUB_REPOSITORY/releases/499869691"
           gh api "$url" | jq -e --arg hash "$SHA256_APK" '
             .draft and (.prerelease|not) and .tag_name=="v1.31.17" and
-            .target_commitish=="8c4bcd7136cf1f227bdf4393fe43431ad27f891f" and
-            (.body|contains($hash)) and (.assets|length)==0'
-          gh release upload v1.31.17 "$APK" --repo "$GITHUB_REPOSITORY"
+            .target_commitish=="12dc2e6207a8b88a937f442350b41688d0da14b6" and
+            (.body|contains($hash)) and (.assets|length)==1 and
+            .assets[0].name=="Jadwali-School-v1.31.17.apk" and .assets[0].digest=="sha256:431300b24ca49b660012700caa71b0ed2d37b2412a85c9dd06a4eadacf944c4c"'
+          gh release upload v1.31.17 "$APK" --clobber --repo "$GITHUB_REPOSITORY"
           gh api "$url" | jq -e --arg hash "sha256:$SHA256_APK" --arg name "$APK" '
             .draft and (.assets|length)==1 and .assets[0].name==$name and
             .assets[0].state=="uploaded" and .assets[0].digest==$hash'
