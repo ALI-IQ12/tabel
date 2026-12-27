@@ -21,7 +21,7 @@ cd src
 # Only CP-SAT and its dependencies are linked. No network calls in the app.
 test -d /usr/include/eigen3
 sed -i '/^ constraint_solver$/d; /^ scheduling$/d; /^ xpress$/d; /^ bop$/d' cmake/cpp.cmake
-sed -i 's/set(protobuf_BUILD_SHARED_LIBS ON)/set(protobuf_BUILD_SHARED_LIBS OFF)/' cmake/dependencies/CMakeLists.txt
+sed -i 's/BUILD_SHARED_LIBS ON/BUILD_SHARED_LIBS OFF/g' cmake/dependencies/CMakeLists.txt
 sed -i '/^include(system_deps)/i add_library(Eigen3::Eigen INTERFACE IMPORTED)\nset_target_properties(Eigen3::Eigen PROPERTIES INTERFACE_INCLUDE_DIRECTORIES /usr/include/eigen3)\nadd_library(bz STATIC bzip/blocksort.c bzip/huffman.c bzip/crctable.c bzip/randtable.c bzip/compress.c bzip/decompress.c bzip/bzlib.c)\ntarget_include_directories(bz PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/bzip>)\nadd_library(BZip2::BZip2 ALIAS bz)\ninstall(TARGETS bz EXPORT OrToolsTargets)' CMakeLists.txt
 cat >> CMakeLists.txt <<'CMAKE'
 
@@ -57,4 +57,8 @@ for p in absl re2 protobuf; do cp "build/_deps/$p-src/LICENSE" "dist/licenses/$p
 ls -lh dist/
 sha256sum dist/libjadwali_cpsat.so
 readelf -d dist/libjadwali_cpsat.so | grep NEEDED
+if readelf -d dist/libjadwali_cpsat.so | grep -E 'NEEDED.*(absl|utf8|re2|protobuf|ortools|c\+\+_shared)'; then
+  echo "A non-system dependency was linked dynamically" >&2
+  exit 1
+fi
 readelf -Ws dist/libjadwali_cpsat.so | grep jadwali_cp
