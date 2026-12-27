@@ -1,0 +1,129 @@
+name: Verify the offline scheduling engines and sign Jadwali 1.31.18
+on:
+  push:
+    branches: [jadwali-release-check-13117]
+    paths: [.github/workflows/build-jadwali-115.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    if: github.repository == 'ALI-IQ12/tabel'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 1ca82cfe107705c108de3206d9290c9e5b04c15d
+          persist-credentials: false
+      - name: Verify native solver build origins
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '1ca82cfe107705c108de3206d9290c9e5b04c15d'
+          gh api repos/ALI-IQ12/tabel/actions/runs/52170167495 --jq .head_sha | grep -Fx '1ca82cfe107705c108de3206d9290c9e5b04c15d'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          path: libs
+          pattern: cpsat-*
+          github-token: ${{ github.token }}
+          run-id: 52170167495
+      - name: Confirm independent solver libraries, architectures and licenses
+        run: |
+          set -eu
+          for arch in arm64-v8a armeabi-v7a x86_64; do
+            lib="libs/cpsat-$arch/libjadwali_cpsat.so"
+            sha256sum "$lib"
+            readelf -d "$lib" | grep NEEDED
+            file "$lib"
+            cp "$lib" "native/android/vendor/$arch/"
+          done
+          cp libs/cpsat-arm64-v8a/licenses/* native/android/licenses/
+          for abi in x86_64 arm64-v8a armeabi-v7a; do file "native/android/vendor/$abi/libjadwali_cpsat.so"; done
+          test -s native/android/licenses/OR-Tools.txt
+      - name: Verify toolchain and resolve locked dependencies
+        working-directory: native
+        run: |
+          set -euo pipefail
+          rustup default stable
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          cargo fetch --locked
+          if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/d8" || ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0" "platforms;android-35"
+          fi
+          test -d "$ANDROID_NDK_HOME"
+      - name: Check first launch, imports, history, day limits and native flows
+        working-directory: native
+        run: |
+          set -euo pipefail
+          grep -A5 'let delete_rect' src/pages.rs | grep -F '"حذف"'
+          cargo test --release --locked --offline --lib --tests --no-fail-fast -- --test-threads=1
+      - name: Assemble all three Android ABIs without credentials
+        working-directory: native
+        run: |
+          set -euo pipefail
+          JADWALI_RELEASE_SIGNER=/bin/cp JADWALI_OUTPUT="$RUNNER_TEMP/unsigned.bin" bash android/build.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: unsigned-115
+          path: ${{ runner.temp }}/unsigned.bin
+          retention-days: 1
+          if-no-files-found: error
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      APK: Jadwali-School-v1.31.18-115.apk
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: unsigned-115
+      - name: Validate package before signing
+        run: |
+          set -euo pipefail
+          mv unsigned.bin unsigned.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if ! test -x "$tools/apksigner"; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"
+          fi
+          "$tools/aapt" dump badging unsigned.apk > metadata
+          grep -F "package: name='iq.school.timetable' versionCode='115' versionName='1.31.18'" metadata
+          grep -F "launchable-activity: name='iq.school.timetable.MainActivity'" metadata
+          unzip -Z1 unsigned.apk > entries
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            grep -Fx "lib/$abi/libjadwali_cpsat.so" entries
+            grep -Fx "lib/$abi/libjadwali_highs.so" entries
+            grep -Fx "lib/$abi/libjadwali.so" entries
+          done
+          if grep -Fq "android.permission.INTERNET" metadata; then exit 1; fi
+          "$tools/zipalign" -c -P 16 4 unsigned.apk
+      - name: Sign the validated package in this isolated job
+        env:
+          JADWALI_ANDROID_KEYSTORE_BASE64: ${{ secrets.JADWALI_ANDROID_KEYSTORE_BASE64 }}
+          JADWALI_ANDROID_PASSWORD: ${{ secrets.JADWALI_ANDROID_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$JADWALI_ANDROID_KEYSTORE_BASE64" && test -n "$JADWALI_ANDROID_PASSWORD" || exit 1
+          key=$(mktemp "$RUNNER_TEMP/jadwali.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$JADWALI_ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$key"
+          unset JADWALI_ANDROID_KEYSTORE_BASE64
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias jadwali --ks-pass env:JADWALI_ANDROID_PASSWORD --key-pass env:JADWALI_ANDROID_PASSWORD --v4-signing-enabled false --out "$APK" unsigned.apk
+      - name: Require exactly the signing certificate used by 1.31.16
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs-pem "$APK" > verification.txt
+          test "$(grep -c 'BEGIN CERTIFICATE' verification.txt)" = 1
+          openssl x509 -in verification.txt -outform DER -out cert.der
+          echo "235e3fb10e2ec7112eff80f1ec50dcc92f6caf6c17943cb98be6cf7805e4a541  cert.der" | sha256sum -c -
+          sha256sum "$APK"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-jadwali-115
+          path: ${{ env.APK }}
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
