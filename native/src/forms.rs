@@ -801,7 +801,11 @@ impl Native {
                     }
                 }
                 "confirm" => {
-                    if let Some(version) = id.strip_prefix("remove-version:").and_then(|i| i.parse::<usize>().ok()).and_then(|i| app.db.versions.get(i)) {
+                    if let Some(version) = id
+                        .strip_prefix("remove-version:")
+                        .and_then(|i| i.parse::<usize>().ok())
+                        .and_then(|i| app.db.versions.get(i))
+                    {
                         label(b, y, &version.title);
                     }
                     note(b,y,match id.split(':').next().unwrap_or(""){"fresh"=>"سيتم استبدال بيانات المدرسة والنسخ المحفوظة. تأكّد من حفظ نسخة احتياطية.","remove-version"=>"هل تريد حذف هذه النسخة المحفوظة؟ سيبقى الجدول النشط كما هو.","delete"=>"سيتم حذف العنصر وحصصه المرتبطة.","restore"=>"سيتم استبدال الجدول الحالي بالنسخة المحفوظة.","clear"=>"سيتم حذف الحصص غير المثبّتة.","reset-limits"=>"ستُستعاد ٦ حصص لكل صف يوميًا، و٧ للسادس يوم الأحد. ستبقى الحصص المسجّلة في الجدول.","clearavailability"=>"سيُزال المنع في كل الأيام لجميع المعلمين، بما فيه المنع المخصّص لصف أو مادة.",_=>"تأكيد التغيير؟"});
@@ -1063,13 +1067,7 @@ impl Native {
                     let key = format!("d{d}");
                     b.card(R(16., *y, b.w - 32., 60.));
                     b.rt(R(183., *y, b.w - 218., 60.), DAYS[d], 14., b.ink, true);
-                    counter(
-                        b,
-                        R(23., *y + 7., 151., 46.),
-                        &key,
-                        n(f, &key),
-                        MAX_DAILY,
-                    );
+                    counter(b, R(23., *y + 7., 151., 46.), &key, n(f, &key), MAX_DAILY);
                     *y += 69.;
                 }
                 if i == usize::MAX {

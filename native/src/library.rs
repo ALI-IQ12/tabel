@@ -542,14 +542,32 @@ impl Native {
             }
             b.rt(R(32., u, w - 64., 28.), "نموذج الجدول", 13., b.ink, true);
             let cell = (w - 68.) / 3.;
-            for (index, name) in ["النموذج الأول","النموذج الثاني","النموذج الثالث","النموذج الرابع","النموذج الخامس","النموذج السادس"].iter().enumerate() {
+            for (index, name) in [
+                "النموذج الأول",
+                "النموذج الثاني",
+                "النموذج الثالث",
+                "النموذج الرابع",
+                "النموذج الخامس",
+                "النموذج السادس",
+            ]
+            .iter()
+            .enumerate()
+            {
                 let x = w - 28. - cell - (index % 3) as f32 * (cell + 6.);
                 let rect = R(x, u + 33. + (index / 3) as f32 * 54., cell, 48.);
                 let active = opt.model == index + 1;
                 b.fill(rect, 13., if active { b.main } else { b.edge });
-                if !active { b.fill(rect.pad(1.), 12., b.bg); }
-                b.mid(rect.pad(3.), name, 12., if active { WHITE } else { b.ink }, active);
-                b.hit(rect, format!("option:model:{}", index+1));
+                if !active {
+                    b.fill(rect.pad(1.), 12., b.bg);
+                }
+                b.mid(
+                    rect.pad(3.),
+                    name,
+                    12.,
+                    if active { WHITE } else { b.ink },
+                    active,
+                );
+                b.hit(rect, format!("option:model:{}", index + 1));
             }
             u += 152.;
             if opt.model == 1 {

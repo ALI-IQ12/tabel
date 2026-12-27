@@ -12,29 +12,53 @@ fn index(rows: &[&V], id: usize) -> Option<usize> {
     rows.iter().position(|r| num(r, "id") == id)
 }
 pub fn load(s: &str) -> Result<Store, String> {
-    let mut raw = s.trim_matches(|c: char| c.is_whitespace() || matches!(c, '\u{feff}'|'\u{200e}'|'\u{200f}'));
-    if let Some(block) = raw.strip_prefix("```json").or_else(|| raw.strip_prefix("```")) {
+    let mut raw = s.trim_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '\u{feff}' | '\u{200e}' | '\u{200f}')
+    });
+    if let Some(block) = raw
+        .strip_prefix("```json")
+        .or_else(|| raw.strip_prefix("```"))
+    {
         raw = block.trim().strip_suffix("```").unwrap_or(block).trim();
     }
-    if raw.is_empty() { return Err("النسخة فارغة. اختر ملف النسخة الاحتياطية.".into()); }
+    if raw.is_empty() {
+        return Err("النسخة فارغة. اختر ملف النسخة الاحتياطية.".into());
+    }
     if !raw.starts_with('{') {
-        return Err("المحتوى ليس نسخة JSON. اختر الملف من «استعادة نسخة احتياطية» أو انسخ نصّه كاملًا.".into());
+        return Err(
+            "المحتوى ليس نسخة JSON. اختر الملف من «استعادة نسخة احتياطية» أو انسخ نصّه كاملًا.".into(),
+        );
     }
     // Inspect just the envelope before deserializing. Avoid keeping a second
     // tree of all the archived schools during a native restore.
     #[derive(serde::Deserialize)]
-    struct Header { format: Option<String> }
+    struct Header {
+        format: Option<String>,
+    }
     let header: Header = serde_json::from_str(raw).map_err(|err| {
-        if err.is_eof() { "بيانات JSON غير مكتملة. اختر الملف الأصلي من الاستعادة.".to_string() }
-        else { format!("خطأ في JSON عند السطر {} والعمود {}.", err.line(), err.column()) }
+        if err.is_eof() {
+            "بيانات JSON غير مكتملة. اختر الملف الأصلي من الاستعادة.".to_string()
+        } else {
+            format!(
+                "خطأ في JSON عند السطر {} والعمود {}.",
+                err.line(),
+                err.column()
+            )
+        }
     })?;
     let data = match header.format.as_deref() {
-        Some("jadwali_rust_1") => serde_json::from_str::<Store>(raw)
-            .map_err(|err| format!("بيانات النسخة غير متوافقة قرب السطر {} والعمود {}.",err.line(),err.column()))?,
+        Some("jadwali_rust_1") => serde_json::from_str::<Store>(raw).map_err(|err| {
+            format!(
+                "بيانات النسخة غير متوافقة قرب السطر {} والعمود {}.",
+                err.line(),
+                err.column()
+            )
+        })?,
         Some("iraqi_school_timetable_backup") => {
-            let old: V = serde_json::from_str(raw).map_err(|_|"تعذّرت قراءة بيانات النسخة السابقة")?;
+            let old: V =
+                serde_json::from_str(raw).map_err(|_| "تعذّرت قراءة بيانات النسخة السابقة")?;
             legacy(&old["tables"])?
-        },
+        }
         _ => return Err("اختر نسخة JSON من جدولي أو من إصدار سابق.".into()),
     };
     if !data.school.verify()
@@ -207,7 +231,9 @@ fn legacy(db: &V) -> Result<Store, String> {
                 .filter(|&n| n <= 12)
             {
                 cl.flexible[a.days[i]] = false;
-                if n > 6 { cl.explicit_limits = true; }
+                if n > 6 {
+                    cl.explicit_limits = true;
+                }
                 cl.limits[a.days[i]] = n as usize
             }
         }
@@ -349,12 +375,14 @@ fn legacy(db: &V) -> Result<Store, String> {
     // Index entries once, including legacy backups with hundreds of archived weeks.
     let mut by_version = std::collections::HashMap::<usize, Vec<&V>>::new();
     for row in entries {
-        by_version.entry(num(row, "version_id")).or_default().push(row);
+        by_version
+            .entry(num(row, "version_id"))
+            .or_default()
+            .push(row);
     }
     let read_version = |a: &mut School, v: &V| -> Result<(), String> {
         a.approved = v["status"] == "معتمد";
-        for &row in by_version.get(&num(v, "id")).into_iter().flatten()
-        {
+        for &row in by_version.get(&num(v, "id")).into_iter().flatten() {
             let (Some(k), Some(c), Some(t), Some(s)) = (
                 key(row),
                 index(&sec[..real_sections], num(row, "section_id")),
@@ -394,11 +422,14 @@ fn legacy(db: &V) -> Result<Store, String> {
         if title.is_empty() {
             title = format!("جدول {}", num(version, "id"));
         }
-        versions.push(Version {
-            title,
-            date: txt(version, "created_at"),
-            school,
-        }.into());
+        versions.push(
+            Version {
+                title,
+                date: txt(version, "created_at"),
+                school,
+            }
+            .into(),
+        );
     }
     versions.sort_by(|a, b| b.date.cmp(&a.date));
     if let Some(v) = current {
@@ -419,12 +450,18 @@ mod tests {
 
     #[test]
     fn own_format_round_trip_and_bounds() {
-        let mut store = Store {school: School::demo(), ..Store::default()};
-        store.versions.push(Version {
-            title: "قبل التعديل".into(),
-            date: "يوم الاختبار".into(),
-            school: store.school.clone(),
-        }.into());
+        let mut store = Store {
+            school: School::demo(),
+            ..Store::default()
+        };
+        store.versions.push(
+            Version {
+                title: "قبل التعديل".into(),
+                date: "يوم الاختبار".into(),
+                school: store.school.clone(),
+            }
+            .into(),
+        );
         let s = serde_json::to_string(&store).unwrap();
         let read = load(&s).unwrap();
         assert_eq!(read.school, store.school);
@@ -458,21 +495,27 @@ mod tests {
         let mut backup = flutter_fixture();
         let t = &mut backup["tables"];
         for id in 100..150 {
-            t["timetable_versions"].as_array_mut().unwrap().push(json!({"id":id,"name":format!("نسخة {id}"),"is_active":0}));
+            t["timetable_versions"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id":id,"name":format!("نسخة {id}"),"is_active":0}));
             t["timetable_entries"].as_array_mut().unwrap().push(json!({"version_id":id,"section_id":20,"teacher_id":18,"subject_id":98,"day_id":13,"slot_id":35,"is_locked":1}));
         }
         let data = load(&format!(" \u{feff}{backup} ")).unwrap();
-        assert_eq!(data.versions.len(),51);
-        assert!(data.versions.iter().all(|v|v.school.lessons.len()==1));
+        assert_eq!(data.versions.len(), 51);
+        assert!(data.versions.iter().all(|v| v.school.lessons.len() == 1));
         let file = serde_json::to_string(&data).unwrap();
         let result = load(&format!("```json\n{file}\n```")).unwrap();
-        assert_eq!(result.versions.len(),51);
+        assert_eq!(result.versions.len(), 51);
         assert_eq!(result.school, data.school);
-        for (a,b) in result.versions.iter().zip(&data.versions) {
-            assert_eq!(a.title,b.title);
-            assert_eq!(a.school,b.school);
+        for (a, b) in result.versions.iter().zip(&data.versions) {
+            assert_eq!(a.title, b.title);
+            assert_eq!(a.school, b.school);
         }
-        assert!(load(&file[..file.len()-1]).err().unwrap().contains("مكتملة"));
+        assert!(load(&file[..file.len() - 1])
+            .err()
+            .unwrap()
+            .contains("مكتملة"));
     }
     fn flutter_fixture() -> V {
         json!({"format":"iraqi_school_timetable_backup","schema_version":10,"tables":{

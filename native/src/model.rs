@@ -430,19 +430,28 @@ impl School {
     }
     /// Grow the school clock without increasing any other class's daily quota.
     pub fn ensure_periods(&mut self, count: usize) -> Result<(), String> {
-        if count > 12 { return Err("الحد الأقصى ١٢ حصة يوميًا".into()); }
+        if count > 12 {
+            return Err("الحد الأقصى ١٢ حصة يوميًا".into());
+        }
         while self.periods < count {
             let (start, end) = if self.times.is_empty() {
                 self.time(self.periods)
             } else {
                 let prev = self.time(self.periods - 1);
-                let start = prev.1 + if self.after == self.periods { self.pause } else { 0 };
+                let start = prev.1
+                    + if self.after == self.periods {
+                        self.pause
+                    } else {
+                        0
+                    };
                 (start, start + prev.1 - prev.0)
             };
             if start >= end || end >= 1440 {
                 return Err("وقت الحصص الإضافية يتجاوز نهاية اليوم. راجع توقيت الدوام.".into());
             }
-            if !self.times.is_empty() { self.times.push((start,end)); }
+            if !self.times.is_empty() {
+                self.times.push((start, end));
+            }
             self.periods += 1;
         }
         Ok(())
@@ -508,7 +517,9 @@ impl School {
     /// for every grade. User-entered limits always take precedence.
     pub fn configured_limit(&self, c: usize, d: usize) -> usize {
         let cl = &self.classes[c];
-        if cl.explicit_limits { return self.periods.min(cl.limits[d]); }
+        if cl.explicit_limits {
+            return self.periods.min(cl.limits[d]);
+        }
         let n = self.periods.min(7).min(cl.limits[d]);
         if n < 7 || (d == 0 && cl.sixth_grade()) {
             return n;

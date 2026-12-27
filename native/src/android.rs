@@ -216,7 +216,9 @@ fn import(
     initial: bool,
 ) -> Jr<Option<BackupInput>> {
     if clipboard {
-        let raw = e.call_method(activity, "clipboardBackup", "()Ljava/lang/String;", &[])?.l()?;
+        let raw = e
+            .call_method(activity, "clipboardBackup", "()Ljava/lang/String;", &[])?
+            .l()?;
         if !raw.is_null() {
             let value: String = e.get_string(&JString::from(raw))?.into();
             return Ok(Some(BackupInput::Text(value)));
@@ -245,7 +247,9 @@ fn import(
     );
     let s: String = e.get_string(&scheme)?.into();
     if s != "content" {
-        return Ok(Some(BackupInput::Problem("اختر ملف النسخة من «استعادة نسخة احتياطية».")));
+        return Ok(Some(BackupInput::Problem(
+            "اختر ملف النسخة من «استعادة نسخة احتياطية».",
+        )));
     }
     let cr = e
         .call_method(
@@ -264,7 +268,9 @@ fn import(
         )?
         .l()?;
     if stream.is_null() {
-        return Ok(Some(BackupInput::Problem("تعذّرت قراءة الملف المحدد. تأكد من توفره على الجهاز.")));
+        return Ok(Some(BackupInput::Problem(
+            "تعذّرت قراءة الملف المحدد. تأكد من توفره على الجهاز.",
+        )));
     }
     let bytes = e.new_byte_array(16384)?;
     let read = (|| -> Jr<BackupInput> {
@@ -285,7 +291,9 @@ fn import(
         }
         Ok(match String::from_utf8(result) {
             Ok(data) => BackupInput::Text(data),
-            Err(_) => BackupInput::Problem("ترميز الملف غير مدعوم. اختر ملف JSON الأصلي بترميز UTF-8."),
+            Err(_) => {
+                BackupInput::Problem("ترميز الملف غير مدعوم. اختر ملف JSON الأصلي بترميز UTF-8.")
+            }
         })
     })();
     if read.is_err() {
@@ -642,7 +650,11 @@ fn android_main(app: AndroidApp) {
                     MainEvent::Pause => active = false,
                     MainEvent::Destroy => quit = true,
                     MainEvent::InputAvailable => inputs = true,
-                    MainEvent::GainedFocus => { focused = true; draw = true; insets = None; }
+                    MainEvent::GainedFocus => {
+                        focused = true;
+                        draw = true;
+                        insets = None;
+                    }
                     MainEvent::RedrawNeeded { .. }
                     | MainEvent::WindowResized { .. }
                     | MainEvent::ConfigChanged { .. }
@@ -926,7 +938,10 @@ fn android_main(app: AndroidApp) {
                 }
                 if ui.toast != previous_toast {
                     previous_toast.clone_from(&ui.toast);
-                    deadline = (!ui.toast.is_empty()).then(|| Instant::now() + Duration::from_secs(if ui.toast.chars().count() > 46 { 6 } else { 3 }))
+                    deadline = (!ui.toast.is_empty()).then(|| {
+                        Instant::now()
+                            + Duration::from_secs(if ui.toast.chars().count() > 46 { 6 } else { 3 })
+                    })
                 }
                 if let Ok(mut buf) = win.lock(None) {
                     if let Some(lines) = buf.lines() {

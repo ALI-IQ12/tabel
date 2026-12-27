@@ -99,7 +99,9 @@ pub(crate) fn history_buttons(b: &mut Board, y: &mut f32, app: &App) {
         b.fill(r.pad(1.), 12., if available { b.surface } else { b.bg });
         b.mid(R(x + 4., *y, w - 31., 44.), title, 13., fg, available);
         b.history_arrow(x + w / 2. + 24., *y + 23., action == "undo", fg);
-        if available { b.hit(r, action); }
+        if available {
+            b.hit(r, action);
+        }
     }
     *y += 54.;
 }

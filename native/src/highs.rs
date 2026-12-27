@@ -29,7 +29,12 @@ extern "C" {
     fn jadwali_cp_new() -> *mut std::ffi::c_void;
     fn jadwali_cp_cancel(token: *mut std::ffi::c_void);
     fn jadwali_cp_free(token: *mut std::ffi::c_void);
-    fn jadwali_cp_solve(model: *const Model, token: *mut std::ffi::c_void, ms: i32, seed: i32) -> i32;
+    fn jadwali_cp_solve(
+        model: *const Model,
+        token: *mut std::ffi::c_void,
+        ms: i32,
+        seed: i32,
+    ) -> i32;
 }
 
 // The worker owns a reference until SolveCpModel has stopped looking at the
@@ -40,7 +45,9 @@ struct Token(*mut std::ffi::c_void);
 unsafe impl Send for Token {}
 unsafe impl Sync for Token {}
 impl Drop for Token {
-    fn drop(&mut self) { unsafe { jadwali_cp_free(self.0) } }
+    fn drop(&mut self) {
+        unsafe { jadwali_cp_free(self.0) }
+    }
 }
 #[derive(Clone)]
 enum Engine {
@@ -360,16 +367,43 @@ impl Job {
     }
     pub(crate) fn cp_sat(a: School, warm: Vec<Lesson>, ms: i32, seed: i32) -> Option<Self> {
         let token = unsafe { jadwali_cp_new() };
-        if token.is_null() { return None; }
-        Self::spawn(Engine::CpSat(Arc::new(Token(token)), seed), a, warm, ms,
-                    Goal::Feasible { max_changes: None }, 0)
+        if token.is_null() {
+            return None;
+        }
+        Self::spawn(
+            Engine::CpSat(Arc::new(Token(token)), seed),
+            a,
+            warm,
+            ms,
+            Goal::Feasible { max_changes: None },
+            0,
+        )
     }
-    pub(crate) fn is_cp(&self) -> bool { matches!(self.engine, Engine::CpSat(..)) }
-    fn spawn(engine: Engine, a: School, warm: Vec<Lesson>, ms: i32, goal: Goal, nodes: i32) -> Option<Self> {
+    pub(crate) fn is_cp(&self) -> bool {
+        matches!(self.engine, Engine::CpSat(..))
+    }
+    fn spawn(
+        engine: Engine,
+        a: School,
+        warm: Vec<Lesson>,
+        ms: i32,
+        goal: Goal,
+        nodes: i32,
+    ) -> Option<Self> {
         let (tx, rx) = mpsc::channel();
-        let job = Self { engine: engine.clone(), rx };
+        let job = Self {
+            engine: engine.clone(),
+            rx,
+        };
         std::thread::Builder::new()
-            .name(if job.is_cp() { "jadwali-cpsat" } else { "jadwali-highs" }.into())
+            .name(
+                if job.is_cp() {
+                    "jadwali-cpsat"
+                } else {
+                    "jadwali-highs"
+                }
+                .into(),
+            )
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
                 let _ = tx.send(run(&a, &warm, &engine, ms, goal, nodes));
@@ -438,11 +472,13 @@ mod test {
         let pin = a.lessons[0];
         assert!(pin.lock);
         a.lessons.truncate(173);
-        for seed in [0,1] {
+        for seed in [0, 1] {
             let job = Job::cp_sat(a.clone(), a.lessons.clone(), 10000, seed).unwrap();
             assert!(job.is_cp());
-            let result = job.wait().expect("CP-SAT must complete the 180-lesson test case");
-            assert_eq!(result.lessons.len(),180);
+            let result = job
+                .wait()
+                .expect("CP-SAT must complete the 180-lesson test case");
+            assert_eq!(result.lessons.len(), 180);
             assert!(result.lessons.contains(&pin));
             assert!(conflicts(&result, false).is_empty());
         }

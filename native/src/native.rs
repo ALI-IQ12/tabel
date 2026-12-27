@@ -84,7 +84,11 @@ impl Native {
     /// Explicit fixture for host tests and preview generators only.
     #[cfg(not(target_os = "android"))]
     pub fn with_test_school() -> Self {
-        let store = Store { school: School::demo(), sample: true, ..Store::default() };
+        let store = Store {
+            school: School::demo(),
+            sample: true,
+            ..Store::default()
+        };
         Self::new(&serde_json::to_string(&store).unwrap())
     }
     pub fn new(saved: &str) -> Self {
@@ -406,7 +410,9 @@ impl Native {
                     current.saturating_sub(1)
                 };
                 self.form.insert(k.to_owned(), next.to_string());
-                if k == "d0" { self.form.insert("touched_d0".into(),"1".into()); }
+                if k == "d0" {
+                    self.form.insert("touched_d0".into(), "1".into());
+                }
             }
             "edit" => self.begin_edit(k),
             "set" => {
@@ -1013,8 +1019,13 @@ impl Native {
             for word in self.toast.split_whitespace() {
                 let n = word.chars().count();
                 if used != 0 {
-                    if used + 1 + n > width { message.push('\n'); used=0; }
-                    else { message.push(' '); used += 1; }
+                    if used + 1 + n > width {
+                        message.push('\n');
+                        used = 0;
+                    } else {
+                        message.push(' ');
+                        used += 1;
+                    }
                 }
                 message.push_str(word);
                 used += n;

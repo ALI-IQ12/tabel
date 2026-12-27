@@ -221,7 +221,8 @@ impl App {
                     title: "المعتمد قبل التعديل".into(),
                     date: self.date.clone(),
                     school: self.a().clone(),
-                }.into(),
+                }
+                .into(),
             );
         }
         self.history.push(std::mem::replace(&mut self.db, next));
@@ -430,10 +431,16 @@ impl App {
                 use highs::Stop;
                 // Relax the proximity objective after an unsuccessful warm start.
                 // A time limit is inconclusive. Retry on a new hint with more time.
-                let bounded = !cp && self.highs_runs == 1 && self.cp_runs == 0 && self.schedule_plan.nearly_complete;
+                let bounded = !cp
+                    && self.highs_runs == 1
+                    && self.cp_runs == 0
+                    && self.schedule_plan.nearly_complete;
                 let retry = matches!(outcome, Err(Stop::Limit | Stop::Error))
                     || (bounded && matches!(outcome, Err(Stop::Infeasible)));
-                if retry && self.highs_runs + self.cp_runs < 9 && self.time_left().as_millis() > 1250 {
+                if retry
+                    && self.highs_runs + self.cp_runs < 9
+                    && self.time_left().as_millis() > 1250
+                {
                     self.retry_after =
                         Some(std::time::Instant::now() + std::time::Duration::from_millis(350));
                 }
@@ -446,7 +453,11 @@ impl App {
                             .unwrap_or(self.a())
                             .days
                             .clone();
-                        if cp { self.cp_complete = true; } else { self.highs_complete = true; }
+                        if cp {
+                            self.cp_complete = true;
+                        } else {
+                            self.highs_complete = true;
+                        }
                         self.accept_complete(answer, true);
                         None
                     }
@@ -517,23 +528,27 @@ impl App {
             highs::Job::cp_sat(model, warm, ms, self.cp_runs as i32)
         } else {
             highs::Job::launch(
-            model,
-            warm,
-            ms,
-            highs::Goal::Feasible {
-                max_changes: (self.highs_runs == 0 && self.schedule_plan.nearly_complete)
-                    .then_some(strategy::NEARBY_MOVES),
-            },
-            if self.highs_runs > 0 {
-                30000
-            } else {
-                (self.node_limit() / 10).clamp(1, 30000) as i32
-            },
+                model,
+                warm,
+                ms,
+                highs::Goal::Feasible {
+                    max_changes: (self.highs_runs == 0 && self.schedule_plan.nearly_complete)
+                        .then_some(strategy::NEARBY_MOVES),
+                },
+                if self.highs_runs > 0 {
+                    30000
+                } else {
+                    (self.node_limit() / 10).clamp(1, 30000) as i32
+                },
             )
         };
         if self.native_job.is_some() {
             self.feasibility_started = true;
-            if cp { self.cp_runs += 1; } else { self.highs_runs += 1; }
+            if cp {
+                self.cp_runs += 1;
+            } else {
+                self.highs_runs += 1;
+            }
         } else {
             self.highs_skipped = Some("تعذّر بدء جلسة البحث");
         }
@@ -1049,7 +1064,11 @@ impl App {
                 return Ok(());
             }
             "reset-limits" => {
-                a.ensure_periods(if a.classes.iter().any(Class::sixth_grade) { 7 } else { 6 })?;
+                a.ensure_periods(if a.classes.iter().any(Class::sixth_grade) {
+                    7
+                } else {
+                    6
+                })?;
                 for c in &mut a.classes {
                     c.explicit_limits = true;
                     c.limits = [6; 7];
@@ -1065,7 +1084,9 @@ impl App {
                 for (i, c) in a.classes.iter_mut().enumerate() {
                     for &d in &a.days {
                         let key = format!("l{i}_{d}");
-                        let limit = field(f, &key).parse::<usize>().map_err(|_| "أكمل عدد حصص كل يوم")?;
+                        let limit = field(f, &key)
+                            .parse::<usize>()
+                            .map_err(|_| "أكمل عدد حصص كل يوم")?;
                         c.limits[d] = limit;
                         c.flexible[d] = false;
                         peak = peak.max(limit);
@@ -1483,7 +1504,7 @@ impl App {
                     a.classes.push(Class {
                         stage,
                         name: name.clone(),
-                        limits: [6;7],
+                        limits: [6; 7],
                         explicit_limits: true,
                         flexible: [false; 7],
                         goals,
@@ -1501,7 +1522,10 @@ impl App {
                     }
                     cl.explicit_limits = true;
                 }
-                if creating && cl.sixth_grade() && (!is_legacy || cl.limits[0] == 6 && !f.contains_key("touched_d0")) {
+                if creating
+                    && cl.sixth_grade()
+                    && (!is_legacy || cl.limits[0] == 6 && !f.contains_key("touched_d0"))
+                {
                     cl.limits[0] = 7;
                 }
                 let peak = a.days.iter().map(|&d| cl.limits[d]).max().unwrap_or(0);
@@ -2041,7 +2065,8 @@ impl App {
                             title: "توزيع جزئي غير مكتمل".into(),
                             date: self.date.clone(),
                             school: draft,
-                        }.into(),
+                        }
+                        .into(),
                     );
                     self.commit(
                         next,
@@ -2060,7 +2085,8 @@ impl App {
                             title: "قبل إعادة التوزيع".into(),
                             date: self.date.clone(),
                             school: self.a().clone(),
-                        }.into(),
+                        }
+                        .into(),
                     );
                 }
                 self.commit(
@@ -2144,7 +2170,8 @@ impl App {
                         },
                         date: self.date.clone(),
                         school: a.clone(),
-                    }.into(),
+                    }
+                    .into(),
                 );
                 self.commit(
                     next,
@@ -2165,7 +2192,8 @@ impl App {
                             title: "قبل استعادة النسخة".into(),
                             school: next.school.clone(),
                             date: self.date.clone(),
-                        }.into(),
+                        }
+                        .into(),
                     );
                 }
                 next.school = old.school.clone();
@@ -2176,7 +2204,9 @@ impl App {
             }
             "remove-version" => {
                 let index = par(1).parse::<usize>().map_err(|_| "رقم النسخة غير صالح")?;
-                if self.modal != format!("confirm:remove-version:{index}") || index >= next.versions.len() {
+                if self.modal != format!("confirm:remove-version:{index}")
+                    || index >= next.versions.len()
+                {
                     return Err("اختر النسخة مرة أخرى قبل تأكيد الحذف".into());
                 }
                 next.versions.remove(index);
@@ -2231,75 +2261,82 @@ mod engine_tests {
         assert!(ui.app.db.versions.is_empty());
         assert_eq!(ui.app.db.report.model, 1);
         let mut fonts = render::Fonts::default();
-        for (page,_,_) in NAV {
+        for (page, _, _) in NAV {
             ui.dispatch(&format!("nav:{page}"));
-            ui.render(&mut fonts,360.,780.,0.55);
+            ui.render(&mut fonts, 360., 780., 0.55);
             assert!(ui.app.a().classes.is_empty() && ui.app.a().subjects.is_empty());
             assert!(ui.app.a().teachers.is_empty() && ui.app.a().lessons.is_empty());
-            assert!(!ui.hits.iter().any(|(_,cmd)|cmd.contains(":sample")));
+            assert!(!ui.hits.iter().any(|(_, cmd)| cmd.contains(":sample")));
         }
         let mut existing = Native::with_test_school();
         existing.app.db.school.name = "مؤسسة الاختبار".into();
         existing.dispatch("snapshot");
         let reopened = Native::new(&existing.snapshot());
-        assert_eq!(reopened.app.a(),existing.app.a());
+        assert_eq!(reopened.app.a(), existing.app.a());
         assert_eq!(reopened.app.db.versions.len(), 1);
     }
     #[test]
     fn deleting_a_confirmed_archive_entry_does_not_open_a_dropdown_or_touch_the_active_week() {
         let mut ui = Native::with_test_school();
         for title in ["أول", "ثان"] {
-            ui.app.db.versions.push(Version {
-                title: title.into(), date: String::new(), school: ui.app.a().clone(),
-            }.into());
+            ui.app.db.versions.push(
+                Version {
+                    title: title.into(),
+                    date: String::new(),
+                    school: ui.app.a().clone(),
+                }
+                .into(),
+            );
         }
         let active = ui.app.a().clone();
         let mut fonts = render::Fonts::default();
         ui.dispatch("nav:archive");
-        press(&mut ui, &mut fonts,"open:confirm:remove-version:1");
+        press(&mut ui, &mut fonts, "open:confirm:remove-version:1");
         ui.dispatch("back");
-        assert_eq!(ui.app.db.versions.len(),2);
+        assert_eq!(ui.app.db.versions.len(), 2);
         ui.dispatch("remove-version:1");
-        assert_eq!(ui.app.db.versions.len(),2);
-        press(&mut ui,&mut fonts,"open:confirm:remove-version:1");
-        press(&mut ui,&mut fonts,"remove-version:1");
+        assert_eq!(ui.app.db.versions.len(), 2);
+        press(&mut ui, &mut fonts, "open:confirm:remove-version:1");
+        press(&mut ui, &mut fonts, "remove-version:1");
         assert!(ui.dropdown.is_empty() && ui.app.modal.is_empty());
         assert_eq!(ui.app.a(), &active);
-        assert_eq!(ui.app.db.versions.len(),1);
-        assert_eq!(Native::new(&ui.snapshot()).app.db.versions[0].title,"أول");
+        assert_eq!(ui.app.db.versions.len(), 1);
+        assert_eq!(Native::new(&ui.snapshot()).app.db.versions[0].title, "أول");
         ui.dispatch("undo");
-        assert_eq!(ui.app.db.versions.len(),2);
+        assert_eq!(ui.app.db.versions.len(), 2);
         ui.dispatch("redo");
-        assert_eq!(ui.app.db.versions.len(),1);
+        assert_eq!(ui.app.db.versions.len(), 1);
     }
     #[test]
     fn user_daily_limits_grow_the_clock_and_survive_reopening() {
         let mut ui = Native::new("");
-        for name in ["الأول","السادس"] {
+        for name in ["الأول", "السادس"] {
             ui.dispatch("open:gradeform:new");
-            ui.form.insert("name".into(),name.into());
+            ui.form.insert("name".into(), name.into());
             ui.dispatch("submit");
-            assert_eq!(ui.app.modal,"","{}",ui.toast);
+            assert_eq!(ui.app.modal, "", "{}", ui.toast);
         }
         assert_eq!(ui.app.a().capacity(), 61);
-        assert_eq!(ui.app.a().period_limit(1,0),7);
-        assert_eq!(ui.app.a().period_limit(1,1),6);
+        assert_eq!(ui.app.a().period_limit(1, 0), 7);
+        assert_eq!(ui.app.a().period_limit(1, 1), 6);
         ui.dispatch("nav:limits");
         let mut fonts = render::Fonts::default();
-        for _ in 0..2 {press(&mut ui,&mut fonts,"counter:l0_0:1:12");}
-        press(&mut ui,&mut fonts,"limits");
+        for _ in 0..2 {
+            press(&mut ui, &mut fonts, "counter:l0_0:1:12");
+        }
+        press(&mut ui, &mut fonts, "limits");
         let mut ui = Native::new(&ui.snapshot());
-        assert_eq!(ui.app.a().periods,8);
-        assert_eq!(ui.app.a().period_limit(0,0),8);
-        assert_eq!(ui.app.a().period_limit(0,1),6);
-        assert_eq!(ui.app.a().capacity(),63);
+        assert_eq!(ui.app.a().periods, 8);
+        assert_eq!(ui.app.a().period_limit(0, 0), 8);
+        assert_eq!(ui.app.a().period_limit(0, 1), 6);
+        assert_eq!(ui.app.a().capacity(), 63);
         ui.dispatch("nav:classes");
         ui.dispatch("open:class:0");
-        press(&mut ui,&mut fonts,"counter:d1:1:12");
-        press(&mut ui,&mut fonts,"submit");
-        assert_eq!(ui.app.a().period_limit(0,1),7);
-        assert_eq!(ui.app.a().period_limit(1,1),6);
-        assert_eq!(ui.app.a().capacity(),64);
+        press(&mut ui, &mut fonts, "counter:d1:1:12");
+        press(&mut ui, &mut fonts, "submit");
+        assert_eq!(ui.app.a().period_limit(0, 1), 7);
+        assert_eq!(ui.app.a().period_limit(1, 1), 6);
+        assert_eq!(ui.app.a().capacity(), 64);
     }
 
     #[test]
@@ -3778,11 +3815,14 @@ mod engine_tests {
         let mut fonts = render::Fonts::default();
         let mut a = ui.app.a().clone();
         a.lessons.truncate(170);
-        ui.app.db.versions.push(Version {
-            school: a,
-            title: "أرشيف".into(),
-            date: "".into(),
-        }.into());
+        ui.app.db.versions.push(
+            Version {
+                school: a,
+                title: "أرشيف".into(),
+                date: "".into(),
+            }
+            .into(),
+        );
         ui.dispatch("nav:archive");
         let saved = ui.snapshot();
         press(&mut ui, &mut fonts, "open:compare:0");
