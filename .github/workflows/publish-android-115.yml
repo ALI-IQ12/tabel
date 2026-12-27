@@ -1,0 +1,99 @@
+name: Publish signed Jadwali 1.31.18 and retire only the previous 1.31.17 release
+on:
+  push:
+    branches: [jadwali-release-check-13117]
+    paths: [.github/workflows/publish-android-115.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    if: github.repository == 'ALI-IQ12/tabel' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    env:
+      GH_REPO: ALI-IQ12/tabel
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verified-jadwali-115
+          run-id: 52170371900
+          github-token: ${{ github.token }}
+      - name: Confirm exact package, test results and signing identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/ALI-IQ12/tabel"
+          for pair in 52170371900:9733de6538f4c19d70494dec3cf8fcf5c1324ecd 52171054250:da7f3a1c38351ed53b7116c16fad6e4731c509f3 52170385456:c0908b7ec49ecb35f9dbaf41d654109d3316aa2c; do
+            gh api "$repo/actions/runs/${pair%:*}" | jq -e --arg sha "${pair#*:}" '.head_sha==$sha and .conclusion=="success"'
+          done
+          gh api "$repo/branches/jadwali-v1.31.18" --jq .commit.sha | grep -Fx 1ca82cfe107705c108de3206d9290c9e5b04c15d
+          apk=Jadwali-School-v1.31.18.apk
+          mv Jadwali-School-v1.31.18-115.apk "$apk"
+          echo "ddb9f8b7972dde9b8c637375e3643afac224b3c20df25006f3d25cad682f227f  $apk" | sha256sum -c -
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if ! test -x "$tools/apksigner"; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'build-tools;35.0.0'
+          fi
+          "$tools/apksigner" verify --verbose --print-certs-pem "$apk" > verify.txt
+          test "$(grep -c 'BEGIN CERTIFICATE' verify.txt)" = 1
+          openssl x509 -in verify.txt -outform DER -out cert.der
+          echo "235e3fb10e2ec7112eff80f1ec50dcc92f6caf6c17943cb98be6cf7805e4a541  cert.der" | sha256sum -c -
+          "$tools/aapt" dump badging "$apk" > package.txt
+          grep -F "package: name='iq.school.timetable' versionCode='115' versionName='1.31.18'" package.txt
+          gh api "$repo/releases/latest" | jq -e '.id==499869691 and .tag_name=="v1.31.17"'
+          gh api "$repo/releases/488180985" | jq -e '
+            .tag_name=="v1.31.16" and (.draft|not) and (.assets|length)==2 and
+            any(.assets[]; .id==902008745 and .digest=="sha256:267279c21a1169977b0ad4ed9895d3bf086e2c3649d5dcce66bf34aaeeb2e0cd") and
+            any(.assets[]; .id==902168853 and .digest=="sha256:4aff0f4b1fbc5cd3cac846f3f456b57a78a69a7b7f4b657f33c5133e6348a53b")'
+          cat > notes.md <<'EOF'
+          ## جدولي المدرسي ١٫٣١٫١٨ لأندرويد
+          
+          **يتطلب أندرويد ١٠ فأحدث.** احفظ نسخة JSON قبل التحديث وثبّت ملف APK مباشرة فوق ١٫٣١٫١٧ أو ١٫٣١٫١٦. التوقيع ومعرّف الحزمة متطابقان. يبدأ التثبيت الأول بمدرسة فارغة وأرشيف فارغ. يحتفظ التحديث بالمدرسة والجداول السابقة، بما فيها البيانات التي أُدخلت في النسخة القديمة.
+          
+          ### توزيع الحصص
+          
+          - أضفنا محرك Google OR-Tools CP-SAT إلى محرّكات التوزيع المحلية. يتدخّل عند تعثّر البحث الرياضي الأول أو انتهاء مهلته، ضمن الوقت الذي اخترته. يعمل دون إنترنت، ويراعي المنع والحصص المثبّتة. تظهر محاولاته في تفاصيل البحث عند تشغيله.
+          - يدعم كل صف عددًا مختلفًا من الحصص لكل يوم حتى ١٢ حصة. يبدأ الصف الجديد بست حصص يوميًا، وللسادس سبع حصص يوم الأحد. تتوسّع شبكة التوقيت عند زيادة الحصص.
+          
+          ### البيانات والواجهة
+          
+          - أُزيل حدّ ٢٥ جدولًا من حفظ النسخ واستعادتها. تتيح المعاينة مراجعة المدرسة وعدد الجداول المؤرشفة قبل تأكيد الاستعادة. حد حجم ملف الاستيراد ١٥ ميغابايت.
+          - يمكن الاستيراد من نص JSON كامل أو من ملف منسوخ إلى الحافظة إذا أتاح مدير الملفات قراءته. يمكنك أيضًا اختيار الملف مباشرة من «استعادة نسخة احتياطية».
+          - أصلحنا تأكيد حذف النسخة المحفوظة مع الحفاظ على الجدول النشط. أصبح بإمكانك التراجع عن الحذف.
+          - تظهر النماذج الستة معًا تحت عنوان واحد، وأصبح للتراجع والإعادة سهمان واضحان.
+          
+          [المصدر وتعليمات البناء](https://github.com/ALI-IQ12/tabel/tree/v1.31.18/native) · [الإصدار ١٫٣١٫١٦ لأندرويد وويندوز](https://github.com/ALI-IQ12/tabel/releases/tag/v1.31.16) · البناء ١١٥
+          
+          بصمة SHA-256 لملف APK
+          
+          `ddb9f8b7972dde9b8c637375e3643afac224b3c20df25006f3d25cad682f227f`
+          EOF
+      - name: Set the new stable release and check the anonymous download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Jadwali-School-v1.31.18.apk
+          repo="repos/ALI-IQ12/tabel"
+          gh release create v1.31.18 "$apk" --title 'جدولي المدرسي 1.31.18' --target 1ca82cfe107705c108de3206d9290c9e5b04c15d --notes-file notes.md --latest
+          gh api "$repo/releases/latest" | jq -e '
+            .tag_name=="v1.31.18" and (.draft|not) and (.prerelease|not) and
+            any(.assets[]; .name=="Jadwali-School-v1.31.18.apk" and .state=="uploaded" and .digest=="sha256:ddb9f8b7972dde9b8c637375e3643afac224b3c20df25006f3d25cad682f227f")'
+          gh api "$repo/commits/v1.31.18" --jq .sha | grep -Fx 1ca82cfe107705c108de3206d9290c9e5b04c15d
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 4 --retry-all-errors "https://github.com/ALI-IQ12/tabel/releases/download/v1.31.18/$apk" -o online.apk
+          cmp "$apk" online.apk
+          sha256sum online.apk
+      - name: Retire only the superseded 1.31.17 release without removing any source tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          endpoint='repos/ALI-IQ12/tabel/releases'
+          gh api "$endpoint/499869691" | jq -e '
+            .tag_name=="v1.31.17" and .id==499869691 and (.assets|length)==1 and
+            .assets[0].id==954195072 and .assets[0].digest=="sha256:fac27b3a5f5ab975cfc59ce55d193d4a319f551355c563a256c2ca3713f27e16"'
+          gh api "$endpoint/latest" | jq -e '.tag_name=="v1.31.18" and .assets[0].digest=="sha256:ddb9f8b7972dde9b8c637375e3643afac224b3c20df25006f3d25cad682f227f"'
+          gh api --method DELETE "$endpoint/499869691"
+          gh api "$endpoint" --jq '.[] | [.id,.tag_name,.draft,.prerelease]'
