@@ -1,0 +1,101 @@
+name: Verify build 114 over 113 and capture the teacher deletion controls
+on:
+  push:
+    branches: [jadwali-release-check-13117]
+    paths: [.github/workflows/smoke-teacher-114.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  android:
+    if: github.repository == 'ALI-IQ12/tabel'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: 52163714574
+          github-token: ${{ github.token }}
+          name: verified-jadwali-114
+      - name: Verify both APKs and set up a disposable Android device
+        run: |
+          set -euo pipefail
+          mv Jadwali-School-v1.31.17-114.apk update.apk
+          echo "fac27b3a5f5ab975cfc59ce55d193d4a319f551355c563a256c2ca3713f27e16  update.apk" | sha256sum -c -
+          curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' 'https://github.com/ALI-IQ12/tabel/releases/download/v1.31.17/Jadwali-School-v1.31.17.apk' -o previous.apk
+          echo "d893778a7a6de4b0583d917644ce58ffd4fe7f39710387250d2f5fd7e5f92605  previous.apk" | sha256sum -c -
+          if [ ! -w /dev/kvm ]; then sudo setfacl -m u:"$USER":rw /dev/kvm; fi
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "platform-tools" "system-images;android-30;default;x86_64"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd114"
+          mkdir -p "$ANDROID_AVD_HOME/teacher114.avd"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo "path=$ANDROID_AVD_HOME/teacher114.avd" > "$ANDROID_AVD_HOME/teacher114.ini"
+          echo 'target=android-30' >> "$ANDROID_AVD_HOME/teacher114.ini"
+          cat > "$ANDROID_AVD_HOME/teacher114.avd/config.ini" <<'INI'
+          AvdId=teacher114
+          avd.ini.displayname=teacher114
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          hw.cpu.ncore=2
+          hw.ramSize=2304
+          hw.lcd.width=720
+          hw.lcd.height=1560
+          hw.lcd.density=300
+          hw.mainKeys=no
+          hw.keyboard=yes
+          image.sysdir.1=system-images/android-30/default/x86_64/
+          disk.dataPartition.size=4294967296
+          tag.id=default
+          tag.display=Default
+          target=android-30
+          vm.heapSize=384
+          INI
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+      - name: Verify installation, foreground activity and persistent process
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" @teacher114 -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader -feature -Vulkan -camera-back none -camera-front none -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..80}; do
+            if ! kill -0 "$pid" 2>/dev/null; then tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; fi
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; then break; fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1
+          adb shell input keyevent 82
+          adb install --no-streaming previous.apk
+          adb shell am start -W -n iq.school.timetable/.MainActivity
+          sleep 6
+          adb shell pidof iq.school.timetable
+          adb install -r --no-streaming update.apk
+          adb shell dumpsys package iq.school.timetable > info.txt
+          grep -F 'versionName=1.31.17' info.txt
+          grep -F 'versionCode=114 ' info.txt
+          adb shell am start -W -n iq.school.timetable/.MainActivity
+          sleep 7
+          adb shell pidof iq.school.timetable
+          adb shell dumpsys window displays | grep 'mCurrentFocus=.*iq.school.timetable'
+          adb exec-out screencap -p > home.png
+          adb shell input tap 360 385
+          sleep 3
+          adb exec-out screencap -p > teachers.png
+          adb shell input tap 78 877
+          sleep 2
+          adb exec-out screencap -p > confirm.png
+          adb shell input keyevent 4
+          sleep 2
+          adb exec-out screencap -p > cancelled.png
+          adb shell pidof iq.school.timetable
+          for name in teachers confirm; do
+            printf 'SCREEN_%s_START\n' "$name"
+            base64 -w 5000 "$name.png"
+            printf 'SCREEN_%s_END\n' "$name"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-teacher-check
+          path: '*.png'
+          retention-days: 7
