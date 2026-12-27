@@ -1,0 +1,46 @@
+name: Build the offline CP-SAT library for Jadwali
+on:
+  push:
+    branches: [jadwali-v1.31.18]
+    paths: [native/cpsat/**, .github/workflows/native-cpsat.yml]
+permissions:
+  contents: read
+jobs:
+  cp:
+    if: github.repository == 'ALI-IQ12/tabel'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64-v8a, x86_64, armeabi-v7a, host]
+    timeout-minutes: 80
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 768M
+      ABI: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y ccache ninja-build
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: jadwali-ort914-${{ matrix.arch }}-${{ github.run_id }}
+          restore-keys: jadwali-ort914-${{ matrix.arch }}-
+      - name: Build solver
+        run: |
+          set -eo pipefail
+          (while sleep 45; do tail -1 "$RUNNER_TEMP/sat/build.log" 2>/dev/null | cut -c1-150 || true; done) &
+          bash native/cpsat/build.sh "$ABI" "$RUNNER_TEMP/sat"
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('.ccache/**') != ''
+        with:
+          path: .ccache
+          key: jadwali-ort914-${{ matrix.arch }}-${{ github.run_id }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          path: ${{ runner.temp }}/sat/dist
+          name: cpsat-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 14
