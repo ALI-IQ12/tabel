@@ -421,7 +421,7 @@ impl Native {
                 let cw = (w - 30.) / 3.;
                 let a = self.app.a();
                 for (i, (n, t, nav)) in [
-                    (a.classes.len(), "صفوف دراسية", "classes"),
+                    (a.grade_groups().len(), "صفوف دراسية", "classes"),
                     (a.teachers.len(), "معلّماً", "teachers"),
                     (a.lessons.len(), "حصة موزعة", "week"),
                 ]

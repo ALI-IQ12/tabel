@@ -117,8 +117,23 @@ fn legacy(db: &V) -> Result<Store, String> {
     let key = |r: &V| -> Option<usize> {
         Some(day_order[index(&days, num(r, "day_id"))?] * 16 + index(&slots, num(r, "slot_id"))?)
     };
-    let sec = rows("sections");
+    let mut sec = rows("sections");
+    let real_sections = sec.len();
     let grades = rows("grades");
+    // Flutter can store a grade before its first section exists. Keep that
+    // grade editable with an empty initial section, just like "new grade".
+    // Never resolve timetable rows or requirements against these placeholders.
+    let mut templates = Vec::new();
+    for &g in &grades {
+        let id = num(g, "id");
+        if id != 0 && !sec.iter().any(|c| num(c, "grade_id") == id) {
+            templates.push(serde_json::json!({
+                "grade_id":id, "name":"أ", "max_daily_lessons":g["max_daily_lessons"],
+                "daily_limits_json":g["daily_limits_json"]
+            }));
+        }
+    }
+    sec.extend(templates.iter());
     let sub = rows("subjects");
     let ts = rows("teachers");
     if sec.len() > 90 || ts.len() > 300 || sub.len() > 70 {
@@ -181,7 +196,7 @@ fn legacy(db: &V) -> Result<Store, String> {
         }
         for x in rows("section_subject_requirements")
             .into_iter()
-            .filter(|x| num(x, "section_id") == num(r, "id"))
+            .filter(|x| num(r, "id") != 0 && num(x, "section_id") == num(r, "id"))
         {
             if let Some(s) = index(&sub, num(x, "subject_id")) {
                 cl.goals[s] = num(x, "weekly_lessons");
@@ -326,7 +341,7 @@ fn legacy(db: &V) -> Result<Store, String> {
         {
             let (Some(k), Some(c), Some(t), Some(s)) = (
                 key(row),
-                index(&sec, num(row, "section_id")),
+                index(&sec[..real_sections], num(row, "section_id")),
                 index(&ts, num(row, "teacher_id")),
                 index(&sub, num(row, "subject_id")),
             ) else {
@@ -441,6 +456,32 @@ mod tests {
          "timetable_entries":[{"version_id":51,"section_id":20,"teacher_id":18,"subject_id":98,"day_id":9,"slot_id":37,"is_locked":1},{"version_id":53,"section_id":20,"teacher_id":18,"subject_id":98,"day_id":13,"slot_id":35,"is_locked":1}]
         }})
     }
+    #[test]
+    fn grade_templates_keep_limits_but_never_adopt_orphan_entries() {
+        let mut f = flutter_fixture();
+        let t = &mut f["tables"];
+        t["grades"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":24,"name":"الثاني","daily_limits_json":{"9":1,"13":2}}));
+        let restored = legacy(t).unwrap();
+        assert_eq!(restored.school.grade_groups().len(), 2);
+        assert_eq!(restored.school.classes[1].name, "الثاني · أ");
+        assert_eq!(restored.school.classes[1].goals, vec![0]);
+        assert_eq!(restored.school.classes[1].limits[..2], [1, 2]);
+        assert_eq!(restored.school.lessons[0].c, 0);
+        assert!(!restored.school.teachers[0].qualified(1, 0));
+        t["timetable_entries"][0]["section_id"] = V::Null;
+        assert!(legacy(t).is_err());
+        t["sections"] = json!([]);
+        t["timetable_entries"] = json!([]);
+        t["section_subject_requirements"] = json!([]);
+        let school = legacy(t).unwrap().school;
+        assert_eq!(school.classes.len(), 2);
+        assert_eq!(school.want(), 0);
+        assert!(school.verify());
+    }
+
     fn two_years() -> V {
         let mut data = flutter_fixture();
         let db = &mut data["tables"];
