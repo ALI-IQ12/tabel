@@ -1,0 +1,270 @@
+name: Test Jadwali 1.31.18 upgrade, clean install, clipboard and offline CP-SAT
+on:
+  push:
+    branches: [jadwali-release-check-13117]
+    paths: [.github/workflows/smoke-jadwali-115.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  android:
+    if: github.repository == 'ALI-IQ12/tabel'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          run-id: 52170371900
+          github-token: ${{ github.token }}
+          name: verified-jadwali-115
+      - name: Verify both APKs and set up a disposable Android device
+        run: |
+          set -euo pipefail
+          mv Jadwali-School-v1.31.18-115.apk update.apk
+          echo "ddb9f8b7972dde9b8c637375e3643afac224b3c20df25006f3d25cad682f227f  update.apk" | sha256sum -c -
+          curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' 'https://github.com/ALI-IQ12/tabel/releases/download/v1.31.17/Jadwali-School-v1.31.17.apk?build=114' -o previous.apk
+          echo "fac27b3a5f5ab975cfc59ce55d193d4a319f551355c563a256c2ca3713f27e16  previous.apk" | sha256sum -c -
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          platform="$ANDROID_HOME/platforms/android-35/android.jar"
+          if [[ ! -e "$platform" || ! -x "$tools/d8" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0" "platforms;android-35"
+          fi
+          if ! command -v convert >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y imagemagick; fi
+          unzip -p update.apk lib/x86_64/libjadwali_cpsat.so > libjadwali_cpsat.so
+          cat > probe.c <<'EOF'
+          #include <assert.h>
+          #include <stdio.h>
+          #include <stdint.h>
+          struct Matrix {
+            int32_t columns, rows, nonzeros, warm_count;
+            const int32_t *start, *index;
+            const double *value, *cost, *lower, *upper, *row_lower, *row_upper;
+            const int32_t *warm_index;
+            double *solution;
+          };
+          extern void *jadwali_cp_new(void);
+          extern void jadwali_cp_cancel(void *);
+          extern void jadwali_cp_free(void *);
+          extern int jadwali_cp_solve(const struct Matrix*,void*,int,int);
+          int main(){
+            int32_t start[]={0,2,4,6,8}, index[]={0,1,2,3,0,2,1,3}, warm[]={0};
+            double pins[]={1,0,0,0}, lo[]={1,1,0,0}, hi[]={1,1,1,1}, sol[4]={0};
+            struct Matrix m={4,4,8,1,start,index,NULL,NULL,pins,NULL,lo,hi,warm,sol};
+            void* token=jadwali_cp_new();
+            assert(token);
+            assert(jadwali_cp_solve(&m,token,3000,0)==1);
+            assert(sol[0]==1 && sol[1]==0 && sol[2]==0 && sol[3]==1);
+            pins[2]=1;
+            assert(jadwali_cp_solve(&m,token,3000,1)==3);
+            jadwali_cp_cancel(token);
+            assert(jadwali_cp_solve(&m,token,3000,1)==0);
+            jadwali_cp_free(token);
+            puts("OFFLINE_CP_SAT_ANDROID_OK");
+          }
+          EOF
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android29-clang" probe.c -o probe -L. -ljadwali_cpsat
+          mkdir -p assets classes
+          cat > Copy.java <<'EOF'
+          package qa.fixture;
+          import android.app.Activity;
+          import android.content.*;
+          import android.os.Bundle;
+          import android.net.Uri;
+          import java.io.*;
+          public class Copy extends Activity {
+            public void onCreate(Bundle b) {
+              super.onCreate(b);
+              getWindow().getDecorView().postDelayed(() -> {
+                String mode = getIntent().getStringExtra("mode");
+                try {
+                  final Uri uri = Uri.parse("content://qa.fixture.provider/backup.json");
+                  if ("file".equals(mode)) {
+                    Intent i = new Intent(Intent.ACTION_VIEW);
+                    i.setDataAndType(uri, "application/json");
+                    i.setClassName("iq.school.timetable","iq.school.timetable.MainActivity");
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(i);
+                  } else {
+                    ClipData clip = "uri".equals(mode)
+                       ? ClipData.newUri(getContentResolver(),"test",uri)
+                       : ClipData.newPlainText("test",new String(Echo.data(this),"UTF-8"));
+                    getSystemService(ClipboardManager.class).setPrimaryClip(clip);
+                  }
+                } catch (Exception e) { throw new RuntimeException(e); }
+                finish();
+              },500);
+            }
+          }
+          EOF
+          cat > Echo.java <<'EOF'
+          package qa.fixture;
+          import android.content.*;
+          import android.net.Uri;
+          import java.io.*;
+          import android.os.ParcelFileDescriptor;
+          import android.database.Cursor;
+          public class Echo extends ContentProvider {
+            public boolean onCreate(){return true;}
+            public String getType(Uri u){return "application/json";}
+            public Cursor query(Uri u,String[] p,String s,String[] a,String o){return null;}
+            public Uri insert(Uri u,ContentValues v){return null;}
+            public int update(Uri u,ContentValues v,String s,String[] a){return 0;}
+            public int delete(Uri u,String s,String[] a){return 0;}
+            static byte[] data(Context c) throws IOException {
+              try (InputStream in=c.getAssets().open("backup.json"); ByteArrayOutputStream out=new ByteArrayOutputStream()) {
+                byte[] b=new byte[4096]; int n;
+                while((n=in.read(b))>0) out.write(b,0,n);
+                return out.toByteArray();
+              }
+            }
+            public ParcelFileDescriptor openFile(Uri u,String m) throws FileNotFoundException {
+              File f=new File(getContext().getCacheDir(),"sample.json");
+              try(FileOutputStream o=new FileOutputStream(f)){o.write(data(getContext()));}
+              catch(IOException e){throw new FileNotFoundException();}
+              return ParcelFileDescriptor.open(f,ParcelFileDescriptor.MODE_READ_ONLY);
+            }
+          }
+          EOF
+          cat > AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="qa.fixture">
+            <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+            <application android:allowBackup="false">
+              <activity android:name=".Copy" android:exported="true" />
+              <provider android:name=".Echo" android:authorities="qa.fixture.provider" android:exported="true" android:grantUriPermissions="true" />
+            </application>
+          </manifest>
+          EOF
+          python3 - <<'PY'
+          import json
+          fixture=json.loads(r'''{"format":"iraqi_school_timetable_backup","schema_version":10,"tables":{"school_settings":[{"school_name":"مدرسة اختبار الاستيراد","directorate":"بغداد"}],"academic_years":[{"name":"2026","is_active":1}],"school_days":[{"id":9,"name":"الأحد","position":0,"is_active":1},{"id":13,"name":"الاثنين","position":1,"is_active":1}],"time_slots":[{"id":35,"position":1,"kind":"lesson","start_time":"08:30","end_time":"09:15","is_available":1},{"id":36,"position":2,"kind":"break","is_available":1},{"id":37,"position":3,"kind":"lesson","start_time":"09:30","end_time":"10:15","is_available":1}],"grades":[{"id":10,"name":"الأول"}],"sections":[{"id":20,"grade_id":10,"name":"أ","daily_limits_json":"{\"9\":2,\"13\":1}","max_daily_lessons":2}],"subjects":[{"id":98,"name":"الرياضيات","allow_same_day":0,"max_daily_lessons":2,"morning_priority":3}],"section_subject_requirements":[{"section_id":20,"subject_id":98,"weekly_lessons":1,"max_daily_lessons":1}],"teachers":[{"id":18,"name":"هبة","weekly_load":2,"max_daily_lessons":1,"max_consecutive_lessons":1}],"teacher_subjects":[{"teacher_id":18,"subject_id":98}],"teacher_grades":[{"teacher_id":18,"grade_id":10}],"teacher_subject_grades":[{"teacher_id":18,"grade_id":10,"subject_id":98}],"teacher_availability":[{"teacher_id":18,"day_id":13,"slot_id":35,"subject_id":98,"grade_id":10,"is_available":0}],"timetable_versions":[{"id":51,"status":"معتمد","is_active":1},{"id":53,"name":"قبل التعديل","created_at":"2026-09-01","is_active":0}],"timetable_entries":[{"version_id":51,"section_id":20,"teacher_id":18,"subject_id":98,"day_id":9,"slot_id":37,"is_locked":1},{"version_id":53,"section_id":20,"teacher_id":18,"subject_id":98,"day_id":13,"slot_id":35,"is_locked":1}]}}''')
+          t=fixture['tables']
+          for i in range(100,150):
+              t['timetable_versions'].append(dict(id=i,name="نسخة "+str(i),created_at="2026-08-01",is_active=0))
+              t['timetable_entries'].append(dict(t['timetable_entries'][1],version_id=i))
+          with open('assets/backup.json','w') as out:
+              json.dump(fixture,out,ensure_ascii=False)
+          PY
+          java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -bootclasspath "$platform" -d classes Copy.java Echo.java
+          "$tools/d8" --min-api 29 --lib "$platform" --output . classes/qa/fixture/*.class
+          "$tools/aapt" package -f -M AndroidManifest.xml -A assets -I "$platform" -F fixture.apk
+          zip -q fixture.apk classes.dex
+          keytool -genkeypair -alias qa -keyalg RSA -keysize 2048 -validity 1 -keystore test.jks -storepass android -dname "CN=Temporary device test" >/dev/null
+          "$tools/apksigner" sign --ks test.jks --ks-pass pass:android fixture.apk
+          if [ ! -w /dev/kvm ]; then sudo setfacl -m u:"$USER":rw /dev/kvm; fi
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "platform-tools" "system-images;android-30;default;x86_64"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd114"
+          mkdir -p "$ANDROID_AVD_HOME/teacher114.avd"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo "path=$ANDROID_AVD_HOME/teacher114.avd" > "$ANDROID_AVD_HOME/teacher114.ini"
+          echo 'target=android-30' >> "$ANDROID_AVD_HOME/teacher114.ini"
+          cat > "$ANDROID_AVD_HOME/teacher114.avd/config.ini" <<'INI'
+          AvdId=teacher114
+          avd.ini.displayname=teacher114
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          hw.cpu.ncore=2
+          hw.ramSize=2304
+          hw.lcd.width=720
+          hw.lcd.height=1560
+          hw.lcd.density=300
+          hw.mainKeys=no
+          hw.keyboard=yes
+          image.sysdir.1=system-images/android-30/default/x86_64/
+          disk.dataPartition.size=4294967296
+          tag.id=default
+          tag.display=Default
+          target=android-30
+          vm.heapSize=384
+          INI
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+      - name: Verify installation, foreground activity and persistent process
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" @teacher114 -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader -feature -Vulkan -camera-back none -camera-front none -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..80}; do
+            if ! kill -0 "$pid" 2>/dev/null; then tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; fi
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; then break; fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1
+          adb shell input keyevent 82
+          adb shell cmd connectivity airplane-mode enable
+          test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
+          adb push probe libjadwali_cpsat.so /data/local/tmp/
+          adb shell 'cd /data/local/tmp && chmod +x probe && LD_LIBRARY_PATH=. ./probe'
+          adb install --no-streaming fixture.apk
+          adb install --no-streaming previous.apk
+          app=iq.school.timetable
+          start() { adb shell am start -W -n "$app/.MainActivity"; sleep 4; adb shell pidof "$app"; }
+          tap() { adb shell input tap "$1" "$2"; sleep 1.5; }
+          bottom() { adb shell input swipe 400 1280 400 280 200; sleep 1.4; }
+          snap() { adb exec-out screencap -p > "$1.png"; }
+          copy_fixture() { adb shell am start -W -n qa.fixture/.Copy --es mode "$1"; sleep 3; }
+          start
+          adb install -r --no-streaming update.apk
+          adb shell dumpsys package "$app" > info.txt
+          grep -F 'versionName=1.31.18' info.txt
+          grep -F 'versionCode=115 ' info.txt
+          start
+          snap upgraded
+          adb shell am force-stop "$app"
+          adb uninstall "$app"
+          adb install --no-streaming update.apk
+          start
+          snap clean
+          adb shell am force-stop "$app"
+          copy_fixture file
+          sleep 3
+          snap preview
+          bottom
+          snap review
+          tap 335 1110
+          sleep 3
+          snap imported
+          adb shell am force-stop "$app"
+          start
+          snap restored
+          tap 667 105
+          bottom
+          bottom
+          snap menu
+          tap 338 345
+          snap backup
+          bottom
+          snap clipbtn
+          copy_fixture text
+          tap 350 1032
+          snap text
+          adb shell input keyevent 4
+          sleep 2
+          copy_fixture uri
+          tap 350 1032
+          snap uri
+          adb shell input keyevent 4
+          sleep 2
+          adb shell input swipe 400 235 400 1220 180
+          sleep 1.5
+          tap 355 1233
+          snap archive
+          tap 98 666
+          snap confirm
+          tap 345 472
+          snap removed
+          adb shell pidof "$app"
+          adb shell dumpsys window displays | grep 'mCurrentFocus=.*iq.school.timetable'
+          for name in clean preview imported restored menu backup clipbtn text uri archive confirm removed; do
+            convert "$name.png" -resize 390x -colors 196 -depth 8 "small-$name.png"
+            printf 'SCREEN_%s_START\n' "$name"
+            base64 -w 5000 "small-$name.png"
+            printf 'SCREEN_%s_END\n' "$name"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: jadwali-android-115-check
+          path: '*.png'
+          retention-days: 7
