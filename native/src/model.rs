@@ -51,6 +51,9 @@ pub struct Class {
     pub stage: String,
     pub name: String,
     pub limits: [usize; 7],
+    /// Distinguish deliberate day-by-day settings from legacy school-wide defaults.
+    #[serde(default)]
+    pub explicit_limits: bool,
     /// Old Flutter records with no explicit override limit the number of
     /// lessons, without requiring that they occupy the first periods.
     #[serde(default)]
@@ -129,7 +132,8 @@ pub struct Store {
     pub report: crate::reports::Options,
     pub format: String,
     pub school: School,
-    pub versions: Vec<Version>,
+    // Immutable snapshots are shared by undo/redo and navigation.
+    pub versions: Vec<std::sync::Arc<Version>>,
     pub dark: bool,
     pub hue: usize,
     pub large: bool,
@@ -212,12 +216,12 @@ impl Default for Store {
         Self {
             format: "jadwali_rust_1".into(),
             report: Default::default(),
-            school: School::demo(),
+            school: School::empty(),
             versions: vec![],
             dark: false,
             hue: 0,
             large: false,
-            sample: true,
+            sample: false,
             shortcuts: default_shortcuts(),
             collapsed: false,
             scale: 100,
@@ -299,6 +303,7 @@ impl School {
     }
     // The official sample has a seventh lesson slot. Preserve the blank row
     // on printed timetables even when demand keeps it out of the search.
+    #[cfg(not(target_os = "android"))]
     pub fn demo() -> Self {
         let mut a = Self::sample();
         a.periods = 7;
@@ -306,6 +311,7 @@ impl School {
         a.classes[5].limits[0] = 7;
         a
     }
+    #[cfg(not(target_os = "android"))]
     pub fn sample() -> Self {
         let mut a = Self::empty();
         a.name = "مدرسة النور النموذجية".into();
@@ -347,6 +353,7 @@ impl School {
                 stage: "الابتدائية".into(),
                 name: format!("{n} الابتدائي / أ"),
                 limits: [6; 7],
+                explicit_limits: false,
                 flexible: [false; 7],
                 goals: goals.clone(),
                 caps: vec![0; 9],
@@ -421,6 +428,25 @@ impl School {
         a.approved = true;
         a
     }
+    /// Grow the school clock without increasing any other class's daily quota.
+    pub fn ensure_periods(&mut self, count: usize) -> Result<(), String> {
+        if count > 12 { return Err("الحد الأقصى ١٢ حصة يوميًا".into()); }
+        while self.periods < count {
+            let (start, end) = if self.times.is_empty() {
+                self.time(self.periods)
+            } else {
+                let prev = self.time(self.periods - 1);
+                let start = prev.1 + if self.after == self.periods { self.pause } else { 0 };
+                (start, start + prev.1 - prev.0)
+            };
+            if start >= end || end >= 1440 {
+                return Err("وقت الحصص الإضافية يتجاوز نهاية اليوم. راجع توقيت الدوام.".into());
+            }
+            if !self.times.is_empty() { self.times.push((start,end)); }
+            self.periods += 1;
+        }
+        Ok(())
+    }
     pub fn time(&self, p: usize) -> (usize, usize) {
         if let Some(&r) = self.times.get(p) {
             return r;
@@ -479,9 +505,10 @@ impl School {
     /// Weekly limits and the usable timeslot range are shared by manual
     /// placement, all schedulers, the preflight, and both timetable views.
     /// Older primary-school backups may repeat the school's longest day
-    /// for every grade. Only sixth grade can use the extra Sunday slot.
+    /// for every grade. User-entered limits always take precedence.
     pub fn configured_limit(&self, c: usize, d: usize) -> usize {
         let cl = &self.classes[c];
+        if cl.explicit_limits { return self.periods.min(cl.limits[d]); }
         let n = self.periods.min(7).min(cl.limits[d]);
         if n < 7 || (d == 0 && cl.sixth_grade()) {
             return n;
@@ -496,7 +523,7 @@ impl School {
     pub fn cap(&self, c: usize, d: usize) -> usize {
         let cl = &self.classes[c];
         let n = self.configured_limit(c, d);
-        if n == 7 && d == 0 && cl.sixth_grade() {
+        if !cl.explicit_limits && n == 7 && d == 0 && cl.sixth_grade() {
             let ordinary: usize = self.days.iter().map(|&j| cl.limits[j].min(6)).sum();
             if cl.goals.iter().sum::<usize>() <= ordinary {
                 return 6;
@@ -508,7 +535,7 @@ impl School {
         let cl = &self.classes[c];
         // A legacy count-only limit can be met later in the day. It can
         // never open seventh period when the configured limit is six.
-        if cl.flexible[d] && cl.limits[d] < 6 {
+        if !cl.explicit_limits && cl.flexible[d] && cl.limits[d] < 6 {
             self.periods.min(6)
         } else {
             self.cap(c, d)

@@ -207,12 +207,11 @@ impl App {
         if self.history.len() >= 14 {
             self.history.remove(0);
         }
-        if !matches!(self.modal.as_str(), "fresh" | "sample" | "import")
+        if !matches!(self.modal.as_str(), "fresh" | "import" | "confirm:fresh")
             && !next.school.approved
             && self.a().approved
             && next.school != *self.a()
             && self.db.versions.len() == next.versions.len()
-            && next.versions.len() < 25
         {
             next.versions.insert(
                 0,
@@ -220,7 +219,7 @@ impl App {
                     title: "المعتمد قبل التعديل".into(),
                     date: self.date.clone(),
                     school: self.a().clone(),
-                },
+                }.into(),
             );
         }
         self.history.push(std::mem::replace(&mut self.db, next));
@@ -1029,7 +1028,9 @@ impl App {
                 return Ok(());
             }
             "reset-limits" => {
+                a.ensure_periods(if a.classes.iter().any(Class::sixth_grade) { 7 } else { 6 })?;
                 for c in &mut a.classes {
+                    c.explicit_limits = true;
                     c.limits = [6; 7];
                     if c.sixth_grade() {
                         c.limits[0] = 7;
@@ -1039,35 +1040,18 @@ impl App {
                 "استُعيدت الحصص اليومية. يمكنك التراجع عن التغيير."
             }
             "limits" => {
-                if a.periods == 6
-                    && a.days.contains(&0)
-                    && a.classes
-                        .iter()
-                        .enumerate()
-                        .any(|(i, c)| c.sixth_grade() && n(f, &format!("l{i}_0")) == 7)
-                {
-                    // An explicit extra Sunday period extends the time grid
-                    // without changing daily limits on any of the other days.
-                    let start = a.time(5).1;
-                    if start + a.length >= 1440 {
-                        return Err("اضبط وقت الحصة السابعة قبل حفظ الحدود.".into());
-                    }
-                    if !a.times.is_empty() {
-                        a.times.push((start, start + a.length));
-                    }
-                    a.periods = 7;
-                }
+                let mut peak = a.periods;
                 for (i, c) in a.classes.iter_mut().enumerate() {
                     for &d in &a.days {
-                        c.limits[d] = n(f, &format!("l{i}_{d}")).min(a.periods).min(7);
+                        let key = format!("l{i}_{d}");
+                        let limit = field(f, &key).parse::<usize>().map_err(|_| "أكمل عدد حصص كل يوم")?;
+                        c.limits[d] = limit;
                         c.flexible[d] = false;
+                        peak = peak.max(limit);
                     }
+                    c.explicit_limits = true;
                 }
-                for i in 0..a.classes.len() {
-                    for &d in &a.days {
-                        a.classes[i].limits[d] = a.configured_limit(i, d);
-                    }
-                }
+                a.ensure_periods(peak)?;
                 "تم حفظ الحصص اليومية"
             }
             "close" => {
@@ -1270,19 +1254,15 @@ impl App {
                 self.save = true;
                 return Ok(());
             }
-            "sample" | "fresh" => {
+            "fresh" => {
                 let mut store = Store::default();
-                if par(0) == "fresh" {
-                    store.school = School::empty();
-                    store.sample = false
-                }
                 store.dark = self.db.dark;
                 store.hue = self.db.hue;
                 store.large = self.db.large;
                 self.c = 0;
                 self.t = 0;
                 self.commit(store, "تم تجهيز المدرسة");
-                self.go(if par(0) == "fresh" { "setup" } else { "home" });
+                self.go("setup");
                 return Ok(());
             }
             "school" => {
@@ -1433,7 +1413,8 @@ impl App {
                     return Err("اكتب اسمًا فريدًا للصف والشعبة".into());
                 }
                 let size = a.subjects.len();
-                if i == a.classes.len() {
+                let creating = i == a.classes.len();
+                if creating {
                     let mut goals = vec![0; size];
                     if let Some(cl) = field(f, "copy")
                         .parse::<usize>()
@@ -1478,46 +1459,32 @@ impl App {
                             }
                         }
                     }
-                    let mut limits = [a.periods.min(6); 7];
-                    if !is_legacy
-                        && a.periods >= 7
-                        && (grade.contains("سادس") || matches!(grade, "6" | "٦" | "sixth"))
-                    {
-                        limits[0] = 7;
-                    }
                     a.classes.push(Class {
                         stage,
                         name: name.clone(),
-                        limits,
-                        flexible: [!is_legacy; 7],
+                        limits: [6;7],
+                        explicit_limits: true,
+                        flexible: [false; 7],
                         goals,
                         caps: vec![0; size],
                     })
                 }
                 a.classes[i].name = name;
-                if is_legacy
-                    && a.periods == 6
-                    && a.days.contains(&0)
-                    && a.classes[i].sixth_grade()
-                    && n(f, "d0") == 7
-                {
-                    let start = a.time(5).1;
-                    if start + a.length >= 1440 {
-                        return Err("اضبط وقت الحصة السابعة قبل حفظ الحدود.".into());
-                    }
-                    if !a.times.is_empty() {
-                        a.times.push((start, start + a.length));
-                    }
-                    a.periods = 7;
-                }
                 let cl = &mut a.classes[i];
-                for &d in a.days.iter().filter(|_| is_legacy) {
-                    let value = n(f, &format!("d{d}")).min(a.periods).min(7);
-                    if value != cl.limits[d] {
+                if is_legacy {
+                    for &d in &a.days {
+                        if f.contains_key(&format!("d{d}")) {
+                            cl.limits[d] = n(f, &format!("d{d}"));
+                        }
                         cl.flexible[d] = false;
                     }
-                    cl.limits[d] = value;
+                    cl.explicit_limits = true;
                 }
+                if creating && cl.sixth_grade() && (!is_legacy || cl.limits[0] == 6 && !f.contains_key("touched_d0")) {
+                    cl.limits[0] = 7;
+                }
+                let peak = a.days.iter().map(|&d| cl.limits[d]).max().unwrap_or(0);
+                a.ensure_periods(peak)?;
                 "حُفظت الشعبة"
             }
             "subject" => {
@@ -2039,12 +2006,7 @@ impl App {
                     return Err("لا توجد حصص موزّعة لحفظها.".into());
                 }
                 let partial = shortage(chosen) > 0;
-                let archive = partial || !self.a().lessons.is_empty() && self.a() != chosen;
-                if archive && self.pending.as_ref().unwrap_or(&next).versions.len() >= 25 {
-                    return Err(
-                        "الأرشيف ممتلئ. احفظ نسخة احتياطية وأخلِ مكانًا قبل إعادة التوزيع.".into(),
-                    );
-                }
+                let archive = !self.a().lessons.is_empty() && self.a() != chosen;
                 if partial {
                     // As in saveAsNewVersion(activate: false), only the archive
                     // changes. In particular, never unapprove the active week.
@@ -2056,7 +2018,7 @@ impl App {
                             title: "توزيع جزئي غير مكتمل".into(),
                             date: self.date.clone(),
                             school: draft,
-                        },
+                        }.into(),
                     );
                     self.commit(
                         next,
@@ -2075,7 +2037,7 @@ impl App {
                             title: "قبل إعادة التوزيع".into(),
                             date: self.date.clone(),
                             school: self.a().clone(),
-                        },
+                        }.into(),
                     );
                 }
                 self.commit(
@@ -2142,9 +2104,6 @@ impl App {
                 {
                     return Err("أكمل الحصص وعالج التعارضات قبل الاعتماد.".into());
                 }
-                if next.versions.len() >= 25 {
-                    return Err("صدّر بياناتك واحذف نسخة من الأرشيف أولًا.".into());
-                }
                 if approve {
                     a.approved = true
                 }
@@ -2162,7 +2121,7 @@ impl App {
                         },
                         date: self.date.clone(),
                         school: a.clone(),
-                    },
+                    }.into(),
                 );
                 self.commit(
                     next,
@@ -2176,9 +2135,6 @@ impl App {
             }
             "restore" | "duplicate" => {
                 let old = next.versions.get(x).ok_or("هذه النسخة غير متاحة")?.clone();
-                if next.versions.len() >= 25 {
-                    return Err("احفظ نسخة احتياطية وأخلِ مكانًا في الأرشيف أولًا.".into());
-                }
                 if !next.versions.iter().any(|v| v.school == next.school) {
                     next.versions.insert(
                         0,
@@ -2186,17 +2142,21 @@ impl App {
                             title: "قبل استعادة النسخة".into(),
                             school: next.school.clone(),
                             date: self.date.clone(),
-                        },
+                        }.into(),
                     );
                 }
-                next.school = old.school;
+                next.school = old.school.clone();
                 next.school.approved = false;
                 self.commit(next, "أُنشئت نسخة عمل وبقي الأصل محفوظًا في الأرشيف");
                 self.go("week");
                 return Ok(());
             }
-            "drop" => {
-                next.versions.remove(x);
+            "remove-version" => {
+                let index = par(1).parse::<usize>().map_err(|_| "رقم النسخة غير صالح")?;
+                if self.modal != format!("confirm:remove-version:{index}") || index >= next.versions.len() {
+                    return Err("اختر النسخة مرة أخرى قبل تأكيد الحذف".into());
+                }
+                next.versions.remove(index);
                 self.commit(next, "حُذفت النسخة من الأرشيف");
                 return Ok(());
             }
@@ -2242,7 +2202,7 @@ mod engine_tests {
     use super::*;
     #[test]
     fn touch_dashboard_routes_palette_and_pencil() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut f = render::Fonts::default();
         for id in 0..ui.app.a().classes.len() {
             ui.dispatch("nav:home");
@@ -2330,7 +2290,7 @@ mod engine_tests {
             ui.tap(r.0 + r.2 * 0.5, r.1 + r.3 * 0.5);
         };
         for model in 0..=6 {
-            let mut ui = Native::new("");
+            let mut ui = Native::with_test_school();
             let before = ui.app.a().clone();
             let (first, second) = before
                 .lessons
@@ -2402,7 +2362,7 @@ mod engine_tests {
     }
     #[test]
     fn teacher_delete_label_requires_confirmation_and_supports_cancel() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut fonts = render::Fonts::default();
         ui.dispatch("nav:teachers");
         let school = ui.app.a().clone();
@@ -2470,7 +2430,7 @@ mod engine_tests {
 
     #[test]
     fn touch_grade_editor_preserves_group_assignments_and_rejects_duplicate_names() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut fonts = render::Fonts::default();
         ui.app.db.school.teachers[0]
             .scoped
@@ -2511,8 +2471,8 @@ mod engine_tests {
         assert!(ui.app.a().teachers[0].available(7, 0, 16));
     }
     #[test]
-    fn applying_previews_rechecks_pins_and_rejects_a_full_archive_without_data_loss() {
-        let mut ui = Native::new("");
+    fn applying_previews_rechecks_pins_and_preserves_large_archives() {
+        let mut ui = Native::with_test_school();
         let app = &mut ui.app;
         let apply = Event {
             act: "apply".into(),
@@ -2536,15 +2496,16 @@ mod engine_tests {
             date: String::new(),
             title: "جدول".into(),
         };
-        app.pending.as_mut().unwrap().versions = vec![saved; 25];
-        assert!(app.act(&apply).unwrap_err().contains("ممتلئ"));
+        app.db.versions = vec![saved.into(); 30];
+        app.pending = Some(app.db.clone());
+        app.act(&apply).unwrap();
         assert_eq!(app.a(), &orig);
-        assert!(app.candidate.is_some());
-        assert_eq!(app.pending.as_ref().unwrap().versions.len(), 25);
+        assert_eq!(app.db.versions.len(), 31);
+        assert_eq!(app.db.versions[30].school, orig);
     }
     #[test]
     fn touch_default_limits_keep_the_board_and_reserve_sunday_for_sixth() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut fonts = render::Fonts::default();
         ui.app.db.school.periods = 7;
         ui.app.db.school.times.clear();
@@ -2558,7 +2519,7 @@ mod engine_tests {
         let a = ui.app.a();
         assert_eq!(a.lessons, old);
         assert_eq!(a.classes[5].limits, [7, 6, 6, 6, 6, 6, 6]);
-        assert_eq!(a.capacity(), 180);
+        assert_eq!(a.capacity(), 181);
         assert_eq!(field(&ui.form, "l5_0"), "7");
         ui.app.db.school.classes[5].goals[0] += 1;
         assert_eq!(ui.app.a().capacity(), 181);
@@ -2567,7 +2528,7 @@ mod engine_tests {
     }
     #[test]
     fn touch_ban_selection_does_not_change_inherited_rules() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut fonts = render::Fonts::default();
         let mut parallel = ui.app.a().classes[0].clone();
         parallel.name = "الأول الابتدائي / ب".into();
@@ -2611,7 +2572,7 @@ mod engine_tests {
 
     #[test]
     fn touch_legacy_subject_and_new_priority_round_trip() {
-        let mut old = serde_json::to_value(Store::default()).unwrap();
+        let mut old = serde_json::to_value(Native::with_test_school().app.db).unwrap();
         for (i, sub) in old["school"]["subjects"]
             .as_array_mut()
             .unwrap()
@@ -2640,7 +2601,7 @@ mod engine_tests {
     #[test]
     fn touch_grade_assignments_survive_edit_and_new_sections() {
         let mut fonts = render::Fonts::default();
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         ui.dispatch("nav:teachers");
         let i = ui.app.a().teachers.len();
         press(&mut ui, &mut fonts, "open:teacher:new");
@@ -2698,7 +2659,7 @@ mod engine_tests {
                 .collect::<Vec<_>>()
         };
         for kind in ["needs", "work", "matrix"] {
-            let mut ui = Native::new("");
+            let mut ui = Native::with_test_school();
             ui.app.db.scale = 140;
             ui.dispatch(&format!("rep:{kind}"));
             let mut draw = |ui: &mut Native| ui.render(&mut fonts, 320., 490., 1.);
@@ -2734,7 +2695,7 @@ mod engine_tests {
     fn pinned_swap_can_be_cancelled_and_restarted_without_losing_the_row() {
         let mut fonts = render::Fonts::default();
         for mode in ["week", "class", "all"] {
-            let mut ui = Native::new("");
+            let mut ui = Native::with_test_school();
             match mode {
                 "week" => {
                     ui.dispatch("nav:week");
@@ -2789,7 +2750,7 @@ mod engine_tests {
     }
     #[test]
     fn crossing_the_border_on_release_cannot_swap_two_lessons() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         ui.dispatch("rep:class");
         ui.hits = vec![
             (render::R(0., 0., 50., 60.), "cell:0:1".into()),
@@ -2807,7 +2768,7 @@ mod engine_tests {
     #[test]
     #[cfg(feature = "host-highs")]
     fn retry_after_bounded_infeasibility_uses_the_real_optimizer() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut a = School::sample();
         a.classes.truncate(1);
         a.lessons.retain(|l| l.c == 0);
@@ -2853,7 +2814,7 @@ mod engine_tests {
     }
     #[test]
     fn new_controls_and_persisted_weight() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut fonts = render::Fonts::default();
         assert_eq!(ui.app.db.report.model, 1);
         ui.dispatch("nav:settings");
@@ -2894,7 +2855,7 @@ mod engine_tests {
     #[test]
     fn teacher_week_fits_and_bottom_inset_has_no_ink() {
         use crate::viewport::*;
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut f = render::Fonts::default();
         ui.dispatch("nav:week");
         ui.dispatch("mode:teacher");
@@ -2930,7 +2891,7 @@ mod engine_tests {
     }
     #[test]
     fn proposed_rule_waits_for_review_then_undo_redo() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut original = School::sample();
         original.subjects[1].blocked.push(0);
         ui.app.db.school = original.clone();
@@ -2959,7 +2920,7 @@ mod engine_tests {
     }
     #[test]
     fn beta4_whole_week_and_only_enabled_cells_are_touchable() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut fonts = render::Fonts::default();
         ui.app.db.school.periods = 7;
         for class in &mut ui.app.db.school.classes {
@@ -2996,7 +2957,7 @@ mod engine_tests {
     }
     #[test]
     fn beta4_scroll_reverses_without_stale_pixels_or_stale_actions() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut fonts = render::Fonts::default();
         for route in ["nav:home", "nav:teachers", "rep:allocations", "nav:week"] {
             ui.dispatch(route);
@@ -3037,8 +2998,8 @@ mod engine_tests {
             "nav:week",
             "rep:all",
         ] {
-            let mut cached = Native::new("");
-            let mut fresh = Native::new("");
+            let mut cached = Native::with_test_school();
+            let mut fresh = Native::with_test_school();
             for ui in [&mut cached, &mut fresh] {
                 ui.dispatch(route);
                 ui.render(&mut fonts, 360., 595., 1.25);
@@ -3090,7 +3051,7 @@ mod engine_tests {
     fn pinned_week_keeps_days_above_lessons_at_both_horizontal_limits() {
         let mut fonts = render::Fonts::default();
         for w in [320., 390., 510.] {
-            let mut ui = Native::new("");
+            let mut ui = Native::with_test_school();
             ui.dispatch("nav:week");
             ui.render(&mut fonts, w, 425., 1.);
             ui.drag(0., -420.);
@@ -3127,7 +3088,7 @@ mod engine_tests {
     #[test]
     fn pinned_days_block_taps_and_switching_teacher_rebuilds_the_page() {
         let mut fonts = render::Fonts::default();
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         ui.dispatch("rep:teacher");
         ui.render(&mut fonts, 320., 405., 1.);
         let first = ui.active_report_page().unwrap().heading.clone();
@@ -3158,7 +3119,7 @@ mod engine_tests {
     fn list_reports_reach_the_last_column_without_changing_the_export() {
         let mut fonts = render::Fonts::default();
         for kind in ["work", "needs", "matrix"] {
-            let mut ui = Native::new("");
+            let mut ui = Native::with_test_school();
             ui.dispatch(&format!("rep:{kind}"));
             let csv = reports::csv(&ui.report());
             for (width, zoom) in [(320., 140), (390., 100), (844., 85)] {
@@ -3183,7 +3144,7 @@ mod engine_tests {
     #[test]
     fn touch_gallery_to_selected_report_and_download() {
         let mut fonts = render::Fonts::default();
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         for kind in [
             "teacher",
             "class",
@@ -3224,7 +3185,7 @@ mod engine_tests {
     fn touch_reports_open_above_fold_and_show_missing_data_actions() {
         let mut fonts = render::Fonts::default();
         for empty in [true, false] {
-            let mut ui = Native::new("");
+            let mut ui = Native::with_test_school();
             if empty {
                 ui.dispatch("fresh");
             }
@@ -3303,7 +3264,7 @@ mod engine_tests {
     #[test]
     fn touch_amoled_follows_system_and_keeps_print_data() {
         let mut fonts = render::Fonts::default();
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         ui.dispatch("rep:class");
         let before = reports::csv(&ui.report());
         for (cmd, system, black) in [
@@ -3332,7 +3293,7 @@ mod engine_tests {
 
     #[test]
     fn touch_search_uses_descriptions_and_opens_the_selected_timetable() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut fonts = render::Fonts::default();
         let before = ui.snapshot();
         for (query, action, page) in [
@@ -3376,7 +3337,7 @@ mod engine_tests {
     #[test]
     fn touch_backup_keeps_current_school_until_confirmation() {
         let mut fonts = render::Fonts::default();
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         ui.dispatch("nav:backup");
         let original = ui.snapshot();
         press(&mut ui, &mut fonts, "pickbackup");
@@ -3401,7 +3362,7 @@ mod engine_tests {
 
     #[test]
     fn cancelled_or_invalid_file_disarms_a_previous_preview() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let before = ui.snapshot();
         let mut other = ui.app.db.clone();
         other.school.name = "مدرسة أخرى".into();
@@ -3423,7 +3384,7 @@ mod engine_tests {
     #[test]
     fn scroll_and_system_theme_keep_buttons_in_sync() {
         let mut fonts = render::Fonts::default();
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         ui.dispatch("nav:reports");
         ui.app.db.auto = true;
         let day = ui.render(&mut fonts, 390., 750., 1.);
@@ -3443,7 +3404,7 @@ mod engine_tests {
     fn real_controls_repair_nine_lost_lessons_and_keep_pins() {
         let mut fonts = render::Fonts::default();
         for method in 0..=2 {
-            let mut ui = Native::new("");
+            let mut ui = Native::with_test_school();
             let mut a = School::sample();
             let pin = a.lessons[0];
             assert!(pin.lock);
@@ -3538,7 +3499,7 @@ mod engine_tests {
     }
     #[test]
     fn touch_comparison_and_cancel() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut fonts = render::Fonts::default();
         ui.app.db.school = unresolved_slot_competition();
         let old = ui.app.a().clone();
@@ -3578,7 +3539,7 @@ mod engine_tests {
     }
     #[test]
     fn touch_pause_and_background_preserve_search() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut fonts = render::Fonts::default();
         ui.app.db.school = unresolved_slot_competition();
         let original = ui.app.a().clone();
@@ -3653,7 +3614,7 @@ mod engine_tests {
     }
     #[test]
     fn touch_review_playback_cancel_and_stale_save() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut fonts = render::Fonts::default();
         ui.dispatch("nav:distribute");
         let original = ui.app.a().clone();
@@ -3711,7 +3672,7 @@ mod engine_tests {
     }
     #[test]
     fn touch_archived_walkthrough_is_read_only() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut fonts = render::Fonts::default();
         let mut a = ui.app.a().clone();
         a.lessons.truncate(170);
@@ -3719,7 +3680,7 @@ mod engine_tests {
             school: a,
             title: "أرشيف".into(),
             date: "".into(),
-        });
+        }.into());
         ui.dispatch("nav:archive");
         let saved = ui.snapshot();
         press(&mut ui, &mut fonts, "open:compare:0");
@@ -3737,7 +3698,7 @@ mod engine_tests {
     }
     #[test]
     fn touch_week_repair_and_compare_use_selected_duration() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut fonts = render::Fonts::default();
         ui.app.db.school = School::sample();
         ui.app.db.school.lessons.truncate(171);
@@ -3789,7 +3750,7 @@ mod engine_tests {
     }
     #[test]
     fn touch_proven_deficit_stops_regular_deep_and_comparison_before_search() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut fonts = render::Fonts::default();
         ui.app.db.school = School::sample();
         ui.app.db.school.classes[0].goals[0] += 1;
@@ -3824,7 +3785,7 @@ mod engine_tests {
     }
     #[test]
     fn touch_save_incomplete_result_keeps_approved_week_active_after_reload() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut fonts = render::Fonts::default();
         ui.app.db.school = School::sample();
         let original = ui.app.a().clone();

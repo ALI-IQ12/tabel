@@ -14,7 +14,7 @@ fn edit(ui: &mut Native, id: &str, val: &str) {
 }
 #[test]
 fn ui_session() {
-    let mut u = Native::new("");
+    let mut u = Native::with_test_school();
     let mut fonts = Fonts::default();
     u.render(&mut fonts, 390., 882., 1.);
     u.tap(120., 833.);
@@ -53,7 +53,7 @@ fn ui_session() {
 }
 #[test]
 fn review_change_undo() {
-    let mut ui = Native::new("");
+    let mut ui = Native::with_test_school();
     let before = saved(&ui).school;
     ui.dispatch("rep:all");
     ui.dispatch("cell:0:0");
@@ -94,7 +94,7 @@ fn review_change_undo() {
 }
 #[test]
 fn edit_block_and_restore() {
-    let mut u = Native::new("");
+    let mut u = Native::with_test_school();
     let orig = u.snapshot();
     actions(
         &mut u,
@@ -119,7 +119,7 @@ fn edit_block_and_restore() {
 }
 #[test]
 fn school_from_scratch() {
-    let mut ui = Native::new("");
+    let mut ui = Native::with_test_school();
     actions(&mut ui, &["fresh", "nav:classes", "open:class:new"]);
     edit(&mut ui, "name", "الأول / أ");
     ui.dispatch("submit");
@@ -163,7 +163,7 @@ fn recovery_file_preserves_last_school() {
     let root = std::env::temp_dir().join(format!("jadwali-store-test-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let file = LocalStore::new(&root);
-    let mut ui = Native::new("");
+    let mut ui = Native::with_test_school();
     let old = ui.snapshot();
     ui.dispatch("fresh");
     file.save(&ui.snapshot(), ui.emergency.as_deref()).unwrap();
@@ -178,7 +178,7 @@ fn recovery_file_preserves_last_school() {
 }
 #[test]
 fn trial_is_read_only() {
-    let mut ui = Native::new("");
+    let mut ui = Native::with_test_school();
     let before = ui.snapshot();
     for i in 0..4 {
         actions(
@@ -202,7 +202,7 @@ fn trial_is_read_only() {
 fn small_and_large_screens() {
     let mut fonts = Fonts::default();
     for (w, h) in [(339., 620.), (882., 390.), (710., 850.)] {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         for (id, _, _) in jadwali::NAV {
             ui.dispatch(&format!("nav:{id}"));
             ui.render(&mut fonts, w, h, 0.5);
@@ -233,7 +233,7 @@ fn small_and_large_screens() {
 }
 #[test]
 fn shared_subject_color() {
-    let mut ui = Native::new("");
+    let mut ui = Native::with_test_school();
     actions(
         &mut ui,
         &[
@@ -256,7 +256,7 @@ fn shared_subject_color() {
 }
 #[test]
 fn rejected_import_and_damaged_options() {
-    let mut ui = Native::new("");
+    let mut ui = Native::with_test_school();
     let before = ui.snapshot();
     let mut bad: serde_json::Value = serde_json::from_str(&before).unwrap();
     bad["report"]["weeks"] = 56.into();
@@ -266,7 +266,7 @@ fn rejected_import_and_damaged_options() {
 }
 #[test]
 fn scoped_ban_does_not_erase_another_scope() {
-    let mut ui = Native::new("");
+    let mut ui = Native::with_test_school();
     actions(
         &mut ui,
         &[
@@ -287,7 +287,7 @@ fn scoped_ban_does_not_erase_another_scope() {
 
 #[test]
 fn touch_report_models_weeks_preview_and_export() {
-    let mut u = Native::new("");
+    let mut u = Native::with_test_school();
     let mut f = Fonts::default();
     let mut press = |ui: &mut Native, x, y| {
         ui.render(&mut f, 390., 882., 1.);
@@ -333,7 +333,7 @@ fn touch_report_models_weeks_preview_and_export() {
 fn report_open_scrolls_to_export_at_all_gallery_widths() {
     let mut fonts = Fonts::default();
     for (w, h) in [(340., 700.), (628., 620.), (1090., 700.), (1200., 620.)] {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         ui.dispatch("rep:needs");
         ui.render(&mut fonts, w, h, 1.);
         ui.tap(w / 2., 86.);
@@ -347,7 +347,7 @@ fn report_open_scrolls_to_export_at_all_gallery_widths() {
 #[test]
 fn print_view_uses_print_data_and_disallows_unintended_mutations() {
     let mut fonts = Fonts::default();
-    let mut ui = Native::new("");
+    let mut ui = Native::with_test_school();
     for kind in ["teacher", "class", "all", "work", "needs", "matrix"] {
         ui.dispatch(&format!("rep:{kind}"));
         ui.dispatch("open:output");
@@ -379,7 +379,7 @@ fn print_view_uses_print_data_and_disallows_unintended_mutations() {
 
 #[test]
 fn system_theme_changes_before_the_moon_button_is_tapped() {
-    let mut ui = Native::new("");
+    let mut ui = Native::with_test_school();
     let mut fonts = Fonts::default();
     ui.dispatch("nav:settings");
     ui.render(&mut fonts, 390., 882., 1.);
@@ -422,7 +422,7 @@ fn system_theme_changes_before_the_moon_button_is_tapped() {
 #[test]
 fn daily_view_weekend_and_class_link_do_not_edit_schedule() {
     let mut fonts = Fonts::default();
-    let mut ui = Native::new("");
+    let mut ui = Native::with_test_school();
     let saved = ui.snapshot();
     ui.dispatch("open:calendar");
     edit(&mut ui, "home_date", "٢٦/١٢/٢٠٢٦");
@@ -471,7 +471,7 @@ fn report_picker_avoids_an_empty_week_and_still_allows_selecting_one() {
 
 #[test]
 fn colored_class_cards_swap_by_touch_then_undo_and_export() {
-    let mut ui = Native::new("");
+    let mut ui = Native::with_test_school();
     let mut fonts = Fonts::default();
     let initial = saved(&ui).school;
     let (first, second) = initial

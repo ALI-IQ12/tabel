@@ -174,7 +174,7 @@ mod tests {
             },
         )
         .unwrap();
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         let mut fonts = Fonts::default();
         for (action, dark_icons) in [
             ("nav:home", false),
@@ -246,7 +246,7 @@ mod tests {
             (390, 882, 1., Insets::default()),
         ] {
             let vp = Viewport::new(w, h, dp, edges).unwrap();
-            let mut ui = Native::new("");
+            let mut ui = Native::with_test_school();
             ui.dispatch("nav:settings");
             for (dx, modal) in [(38., "notifications"), (127., "search"), (83., "")] {
                 let img = vp.render(&mut ui, &mut fonts);

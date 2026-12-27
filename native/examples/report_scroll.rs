@@ -14,7 +14,7 @@ fn main() {
         ("allocations", 390., 775., 0., 0., "teachers"),
         ("all", 390., 790., 0., 0., "gallery"),
     ] {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         if label == "needs" {
             ui.dispatch("value:scale:140");
         }
@@ -65,7 +65,7 @@ fn main() {
         ("weekly", "nav:week", 308.),
         ("full", "openfull", 452.),
     ] {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         ui.dispatch(cmd);
         if label == "weekly" {
             ui.dispatch("toggle-swap");

@@ -53,7 +53,7 @@ fn main() {
             ],
         ),
     ] {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         for act in actions {
             if *act == "restore" {
                 let content = ui.snapshot();

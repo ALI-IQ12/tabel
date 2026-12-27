@@ -5,7 +5,7 @@ use jadwali::{
     Native,
 };
 fn main() {
-    let mut ui = Native::new("");
+    let mut ui = Native::with_test_school();
     let mut fonts = Fonts::default();
     ui.dispatch("nav:settings");
     let width = 562;

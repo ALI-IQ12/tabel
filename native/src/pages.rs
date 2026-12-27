@@ -67,23 +67,7 @@ pub(crate) fn button(
     b.btn(R(16., *y, b.w - 32., 46.), title, action, active);
     *y += 55.;
 }
-pub(crate) fn max_day(a: &School, c: usize, d: usize) -> usize {
-    let Some(cl) = a.classes.get(c) else {
-        return a.periods.min(6);
-    };
-    if a.periods == 6 && d == 0 && cl.sixth_grade() {
-        return 7;
-    }
-    if a.periods >= 7
-        && ((d == 0 && cl.sixth_grade())
-            || (!cl.stage.is_empty()
-                && !cl.stage.contains("ابتدائ")
-                && !cl.name.contains("ابتدائ")))
-    {
-        return 7;
-    }
-    a.periods.min(6)
-}
+pub(crate) const MAX_DAILY: usize = 12;
 pub(crate) fn counter(b: &mut Board, r: R, key: &str, value: usize, max: usize) {
     let size = r.3.min(43.);
     b.mid(r, &ar(value), 16., b.ink, true);
@@ -106,15 +90,16 @@ pub(crate) fn history_buttons(b: &mut Board, y: &mut f32, app: &App) {
     }
     let w = (b.w - 42.) / 2.;
     for (x, title, action, available) in [
-        (24. + w, "↶  تراجع", "undo", !app.history.is_empty()),
-        (16., "↷  إعادة", "redo", !app.redo.is_empty()),
+        (24. + w, "تراجع", "undo", !app.history.is_empty()),
+        (16., "إعادة", "redo", !app.redo.is_empty()),
     ] {
         let r = R(x, *y, w, 44.);
-        if available {
-            b.btn(r, title, action, false)
-        } else {
-            b.mid(r, title, 13., b.muted, false)
-        }
+        let fg = if available { b.accent } else { b.muted };
+        b.fill(r, 13., b.edge);
+        b.fill(r.pad(1.), 12., if available { b.surface } else { b.bg });
+        b.mid(R(x + 4., *y, w - 31., 44.), title, 13., fg, available);
+        b.history_arrow(x + w / 2. + 24., *y + 23., action == "undo", fg);
+        if available { b.hit(r, action); }
     }
     *y += 54.;
 }
@@ -1190,7 +1175,7 @@ impl Native {
                             ("استعادة", format!("open:confirm:restore:{i}")),
                             ("مقارنة", format!("open:compare:{i}")),
                             ("نسخة عمل", format!("open:confirm:duplicate:{i}")),
-                            ("حذف", format!("open:confirm:drop:{i}")),
+                            ("حذف", format!("open:confirm:remove-version:{i}")),
                         ],
                         8,
                         4,
@@ -2095,7 +2080,7 @@ impl Native {
                     if goals {
                         b.btn(r, field(form, &id), format!("edit:{id}"), false);
                     } else {
-                        counter(b, r, &id, n(form, &id), max_day(a, i - 1, a.days[j]));
+                        counter(b, r, &id, n(form, &id), MAX_DAILY);
                     }
                 }
             }

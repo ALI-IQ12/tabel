@@ -131,7 +131,7 @@ mod tests {
     use super::*;
     #[test]
     fn native_text_is_committed_once_and_cancel_keeps_the_field() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         ui.dispatch("open:school");
         ui.dispatch("edit:name");
         assert_eq!(ui.edit_request().unwrap().kind, InputKind::Text);
@@ -147,7 +147,7 @@ mod tests {
     }
     #[test]
     fn localized_digits_work_for_numbers_and_times() {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         for (key, kind, input, expected) in [
             ("g2_1", InputKind::Integer, "٩", "9"),
             ("l0_1", InputKind::Integer, "۷", "7"),

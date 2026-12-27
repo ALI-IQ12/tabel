@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="iq.school.timetable" android:versionCode="114" android:versionName="1.31.17">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="iq.school.timetable" android:versionCode="115" android:versionName="1.31.18">
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>
   <application android:hasCode="true" android:label="جدولي المدرسي" android:allowBackup="false" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@style/JadwaliNative" android:supportsRtl="true">
     <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|keyboardHidden|screenSize|uiMode">

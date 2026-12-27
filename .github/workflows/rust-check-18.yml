@@ -1,0 +1,23 @@
+name: Rust data, interface and distribution checks
+on:
+  push:
+    branches: [jadwali-v1.31.18]
+    paths: [native/src/**, native/tests/**, native/android/**, .github/workflows/rust-check-18.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Exercise offline workflows
+        working-directory: native
+        run: |
+          set -eo pipefail
+          rustup target add aarch64-linux-android
+          cargo test --release --locked --lib --tests --no-fail-fast -- --test-threads=1
+          cargo check --lib --locked --target aarch64-linux-android
+          java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -bootclasspath "$ANDROID_HOME/platforms/android-35/android.jar" -d target/classes android/MainActivity.java

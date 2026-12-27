@@ -251,13 +251,6 @@ pub fn settings(b: &mut Board, y: &mut f32, app: &App) {
     }
     button(b, y, "دليل الاستخدام", "open:guide", false);
     button(b, y, "بدء مدرسة جديدة", "open:confirm:fresh", false);
-    button(
-        b,
-        y,
-        "تحميل المدرسة النموذجية",
-        "open:confirm:sample",
-        false,
-    );
 }
 
 pub const SWATCHES: [u32; 42] = [

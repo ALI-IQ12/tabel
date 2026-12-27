@@ -1,7 +1,7 @@
 use jadwali::{render::Fonts, Native, NAV};
 fn main() {
     let mut fonts = Fonts::default();
-    let mut ui = Native::new("");
+    let mut ui = Native::with_test_school();
     ui.dispatch("weekday:0");
     for (key, _, _) in NAV {
         ui.dispatch(&format!("nav:{key}"));

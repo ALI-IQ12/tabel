@@ -80,6 +80,12 @@ fn clock() -> Event {
     }
 }
 impl Native {
+    /// Explicit fixture for host tests and preview generators only.
+    #[cfg(not(target_os = "android"))]
+    pub fn with_test_school() -> Self {
+        let store = Store { school: School::demo(), sample: true, ..Store::default() };
+        Self::new(&serde_json::to_string(&store).unwrap())
+    }
     pub fn new(saved: &str) -> Self {
         let mut obj = Self::default();
         let mut init = clock();
@@ -236,7 +242,7 @@ impl Native {
         if self.app.swap != prev.3 {
             self.targets = self.swap_targets();
         }
-        if matches!(act, "fresh" | "sample" | "applyimport") && self.emergency.is_none() {
+        if matches!(act, "fresh" | "applyimport") && self.emergency.is_none() {
             self.emergency = self
                 .app
                 .history
@@ -390,7 +396,7 @@ impl Native {
                 }
             }
             "counter" => {
-                let max = num(part(3)).min(7);
+                let max = num(part(3)).min(12);
                 let current = n(&self.form, k);
                 let next = if val == "1" {
                     (current + 1).min(max)
@@ -398,6 +404,7 @@ impl Native {
                     current.saturating_sub(1)
                 };
                 self.form.insert(k.to_owned(), next.to_string());
+                if k == "d0" { self.form.insert("touched_d0".into(),"1".into()); }
             }
             "edit" => self.begin_edit(k),
             "set" => {

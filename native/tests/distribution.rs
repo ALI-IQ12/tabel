@@ -222,6 +222,7 @@ fn every_engine_enforces_subject_and_teacher_bans_and_pinned_time() {
         stage: String::new(),
         name: "الأول".into(),
         limits: [3; 7],
+        explicit_limits: true,
         flexible: [false; 7],
         goals: vec![5],
         caps: vec![1],

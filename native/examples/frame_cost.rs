@@ -15,7 +15,7 @@ fn main() {
         "rep:allocations",
         "nav:week",
     ] {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         ui.dispatch(route);
         let mut frames = vec![];
         // Also exercise a full traversal that crosses the strip boundaries.

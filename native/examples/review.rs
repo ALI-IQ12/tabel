@@ -18,7 +18,7 @@ fn main() {
         school: original,
         title: "الأسبوع السابق".into(),
         date: String::new(),
-    });
+    }.into());
     let mut ui = Native::new(&serde_json::to_string(&store).unwrap());
     let mut render = |ui: &mut Native, id: &str| {
         ui.render(&mut f, 390., 844., 1.)

@@ -13,7 +13,7 @@ fn main() {
     fs::create_dir(&dest).unwrap();
     let root = Path::new(&dest);
     let storage = LocalStore::new(root);
-    let mut ui = Native::new("");
+    let mut ui = Native::with_test_school();
     let before = ui.snapshot();
     let mut fonts = Fonts::default();
     let mut shot = |ui: &mut Native, name: &str| {
@@ -68,7 +68,7 @@ fn main() {
     reopened.dispatch("nav:backup");
     reopened.dispatch("export");
     let payload = reopened.outgoing.take().unwrap().data;
-    let mut checked = Native::new("");
+    let mut checked = Native::with_test_school();
     checked.import(std::str::from_utf8(&payload).unwrap());
     checked.dispatch("applyimport");
     assert_eq!(checked.snapshot(), reopened.snapshot());

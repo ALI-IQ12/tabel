@@ -9,7 +9,7 @@ fn main() {
             .save_png(format!("target/p-{id}.png"))
             .unwrap();
     };
-    let mut ui = Native::new("");
+    let mut ui = Native::with_test_school();
     ui.dispatch("weekday:0");
     capture(&mut ui, "home", 0.);
     capture(&mut ui, "home2", 615.);
@@ -29,7 +29,7 @@ fn main() {
         ("reportfull", &["openfull"], 0.),
         ("amoled", &["theme:1", "nav:settings"], 0.),
     ] {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         for cmd in cmds {
             ui.dispatch(cmd);
         }
@@ -62,7 +62,7 @@ fn main() {
         ("week-swap", "nav:week", 200.),
         ("all-swap", "openfull", 230.),
     ] {
-        let mut ui = Native::new("");
+        let mut ui = Native::with_test_school();
         ui.dispatch(cmd);
         if name == "week-swap" {
             ui.dispatch("toggle-swap");

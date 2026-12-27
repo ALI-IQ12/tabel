@@ -411,6 +411,22 @@ impl<'a> Board<'a> {
             self.hits.push((r, act.into()))
         }
     }
+    // RTL action icons drawn from curves. No dependence on the selected Arabic font.
+    pub fn history_arrow(&mut self, x: f32, y: f32, undo: bool, ink: u32) {
+        let s = if undo { 1. } else { -1. };
+        let mut p = PathBuilder::new();
+        p.move_to(x - 6.*s, y + 6.);
+        p.cubic_to(x - 9.*s, y - 4., x + s, y - 4., x + 7.*s, y - 4.);
+        p.move_to(x + 2.5*s, y - 8.5);
+        p.line_to(x + 7.*s, y - 4.);
+        p.line_to(x + 2.5*s, y + 0.5);
+        let stroke = Stroke { width: 2., line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
+        let mut paint = Paint::default();
+        paint.set_color(col(ink));
+        if let Some(path) = p.finish() {
+            self.px.stroke_path(&path, &paint, &stroke, Transform::from_scale(self.scale,self.scale), None);
+        }
+    }
     pub fn fill(&mut self, r: R, d: f32, c: u32) {
         self.alpha(r, d, c, 255)
     }
