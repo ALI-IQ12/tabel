@@ -1,0 +1,26 @@
+name: Build Linux test fixture for the existing HiGHS bridge
+on:
+  push:
+    branches: [jadwali-v1.31.18]
+    paths: [.github/workflows/test-highs-bridge.yml]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          cmake -S android/app/src/main/cpp -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG" -DCMAKE_POLICY_VERSION_MINIMUM=3.10
+          cmake --build build -j4 --target jadwali_highs
+          strip build/libjadwali_highs.so
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: host-highs
+          path: build/libjadwali_highs.so
+          retention-days: 7
+          if-no-files-found: error
