@@ -1,0 +1,48 @@
+name: Verify protected releases and retire six specified older releases
+on:
+  push:
+    branches: [jadwali-release-check-13117]
+    paths: [.github/workflows/jadwali-retire-six.yml]
+permissions:
+  contents: write
+jobs:
+  verify-and-retire:
+    if: github.repository == 'ALI-IQ12/tabel' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check both protected releases and remove only the approved older release IDs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/ALI-IQ12/tabel/releases"
+          protected_releases() {
+            gh api "$api/488180985" | jq -e '
+              .tag_name=="v1.31.16" and (.draft|not) and (.assets|length)==2 and
+              any(.assets[]; .id==902008745 and .digest=="sha256:267279c21a1169977b0ad4ed9895d3bf086e2c3649d5dcce66bf34aaeeb2e0cd") and
+              any(.assets[]; .id==902168853 and .digest=="sha256:4aff0f4b1fbc5cd3cac846f3f456b57a78a69a7b7f4b657f33c5133e6348a53b")'
+            gh api "$api/latest" | jq -e '
+              .tag_name=="v1.31.17" and .id==499869691 and (.draft|not) and
+              any(.assets[]; .state=="uploaded" and .digest=="sha256:d893778a7a6de4b0583d917644ce58ffd4fe7f39710387250d2f5fd7e5f92605")'
+          }
+          protected_releases
+          while read -r id tag; do
+            case "$id" in
+              418937933|418870195|479230431|479524999|480560987|480854097) ;;
+              *) exit 2 ;;
+            esac
+            gh api "$api/$id" | jq -e --arg tag "$tag" --argjson id "$id" '
+              .id==$id and .tag_name==$tag and .tag_name!="v1.31.16" and .tag_name!="v1.31.17"'
+            gh api --method DELETE "$api/$id"
+            echo "Retired release $tag"
+          done <<'PREVIOUS'
+          418937933 jadwali-school-updated-apk
+          418870195 latest-apk
+          479230431 v1.31.12
+          479524999 v1.31.13
+          480560987 v1.31.14
+          480854097 v1.31.15
+          PREVIOUS
+          protected_releases
+          gh api "$api?per_page=100" --jq '.[] | [.id,.tag_name] | @tsv'
