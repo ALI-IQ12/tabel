@@ -1712,16 +1712,15 @@ impl Native {
                     3.,
                     fg,
                 );
-                b.icon(
-                    R(22., top + 122., 44., 48.),
-                    0xe1b9,
-                    18.,
+                let delete_rect = R(18., top + 123., 48., 48.);
+                b.mid(
+                    delete_rect,
+                    "حذف",
+                    13.,
                     if b.dark { 0xff9b9b } else { 0xb32943 },
+                    false,
                 );
-                b.hit(
-                    R(22., top + 122., 44., 48.),
-                    format!("open:confirm:delete:teacher:{i}"),
-                );
+                b.hit(delete_rect, format!("open:confirm:delete:teacher:{i}"));
                 for (j, (t, c)) in [("جدول المعلم", "teachweek"), ("الإتاحة", "teachoff")]
                     .iter()
                     .enumerate()
