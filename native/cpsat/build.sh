@@ -19,10 +19,10 @@ tar xzf bz.tar.gz -C src/bzip --strip-components=1
 cp "$here/bridge.cc" src/
 cd src
 # Only CP-SAT and its dependencies are linked. No network calls in the app.
-sed -i '/^if(NOT BUILD_Eigen3/,/^endif()/d' cmake/system_deps.cmake
+test -d /usr/include/eigen3
 sed -i '/^ constraint_solver$/d; /^ scheduling$/d; /^ set_cover$/d; /^ xpress$/d; /^ bop$/d' cmake/cpp.cmake
 sed -i 's/set(protobuf_BUILD_SHARED_LIBS ON)/set(protobuf_BUILD_SHARED_LIBS OFF)/' cmake/dependencies/CMakeLists.txt
-sed -i '/^add_subdirectory(cmake\/dependencies/i add_library(bz STATIC bzip/blocksort.c bzip/huffman.c bzip/crctable.c bzip/randtable.c bzip/compress.c bzip/decompress.c bzip/bzlib.c)\ntarget_include_directories(bz PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/bzip>)\nadd_library(BZip2::BZip2 ALIAS bz)\ninstall(TARGETS bz EXPORT OrToolsTargets)' CMakeLists.txt
+sed -i '/^include(system_deps)/i add_library(Eigen3::Eigen INTERFACE IMPORTED)\nset_target_properties(Eigen3::Eigen PROPERTIES INTERFACE_INCLUDE_DIRECTORIES /usr/include/eigen3)\nadd_library(bz STATIC bzip/blocksort.c bzip/huffman.c bzip/crctable.c bzip/randtable.c bzip/compress.c bzip/decompress.c bzip/bzlib.c)\ntarget_include_directories(bz PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/bzip>)\nadd_library(BZip2::BZip2 ALIAS bz)\ninstall(TARGETS bz EXPORT OrToolsTargets)' CMakeLists.txt
 cat >> CMakeLists.txt <<'CMAKE'
 
 add_library(jadwali_cpsat SHARED bridge.cc)
@@ -40,7 +40,7 @@ else
 fi
 if command -v ccache >/dev/null; then flags+=(-DCMAKE_CXX_COMPILER_LAUNCHER=ccache); fi
 cmake -S . -B ../build -GNinja "${flags[@]}" -DCMAKE_POLICY_VERSION_MINIMUM=3.10 \
- -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG -ffunction-sections -fdata-sections -w" \
+ -Wno-dev -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG -ffunction-sections -fdata-sections -w" \
  -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_SKIP_INSTALL_RULES=ON -DBUILD_SHARED_LIBS=OFF \
  -DBUILD_TESTING=OFF -DBUILD_SAMPLES=OFF -DBUILD_EXAMPLES=OFF -DBUILD_FLATZINC=OFF -DBUILD_MATH_OPT=OFF \
  -DBUILD_absl=ON -DBUILD_Protobuf=ON -DBUILD_re2=ON -DOR_TOOLS_PROTOC_EXECUTABLE="$out/bin/protoc" \
