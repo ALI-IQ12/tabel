@@ -1,4 +1,4 @@
-//! Sparse integer model for the original Jadwali HiGHS bridge.
+//! Shared sparse model for HiGHS (MIP) and OR-Tools (CP-SAT).
 //! A column represents one possible (section, subject, teacher, time).
 //! Hard pins are fixed bounds. The incumbent is a hint, not a constraint.
 mod quality;
@@ -8,7 +8,7 @@ use crate::{
 };
 use std::{
     collections::{BTreeMap, HashSet},
-    sync::mpsc,
+    sync::{mpsc, Arc},
 };
 
 #[link(name = "jadwali_highs")]
@@ -23,6 +23,29 @@ extern "C" {
         nodes: i32,
         first: i32,
     ) -> i32;
+}
+#[link(name = "jadwali_cpsat")]
+extern "C" {
+    fn jadwali_cp_new() -> *mut std::ffi::c_void;
+    fn jadwali_cp_cancel(token: *mut std::ffi::c_void);
+    fn jadwali_cp_free(token: *mut std::ffi::c_void);
+    fn jadwali_cp_solve(model: *const Model, token: *mut std::ffi::c_void, ms: i32, seed: i32) -> i32;
+}
+
+// The worker owns a reference until SolveCpModel has stopped looking at the
+// atomic. Dropping the UI job only signals cancellation and never blocks it.
+struct Token(*mut std::ffi::c_void);
+// SAFETY: the C++ pointer refers only to an atomic<bool>. Its lifetime is
+// governed by Arc, and no thread gets a Rust reference to the pointee.
+unsafe impl Send for Token {}
+unsafe impl Sync for Token {}
+impl Drop for Token {
+    fn drop(&mut self) { unsafe { jadwali_cp_free(self.0) } }
+}
+#[derive(Clone)]
+enum Engine {
+    Highs(u64),
+    CpSat(Arc<Token>, i32),
 }
 pub fn version() -> i32 {
     unsafe { jadwali_highs_version() }
@@ -88,7 +111,7 @@ pub(crate) enum Goal {
 fn run(
     a: &School,
     warm: &[Lesson],
-    session: u64,
+    engine: &Engine,
     millis: i32,
     goal_kind: Goal,
     nodes: i32,
@@ -267,7 +290,15 @@ fn run(
         return Err(Stop::Limit);
     }
     let first = i32::from(matches!(goal_kind, Goal::Feasible { .. }));
-    let rc = unsafe { jadwali_highs_solve(&model, session, remaining, nodes, first) };
+    let rc = match engine {
+        Engine::Highs(session) => unsafe {
+            jadwali_highs_solve(&model, *session, remaining, nodes, first)
+        },
+        Engine::CpSat(token, seed) if first == 1 => unsafe {
+            jadwali_cp_solve(&model, token.0, remaining, *seed)
+        },
+        Engine::CpSat(..) => return Err(Stop::Invalid),
+    };
     match rc {
         1 | 2 => {}
         0 => return Err(Stop::Limit),
@@ -294,12 +325,15 @@ fn run(
     Ok(result)
 }
 pub struct Job {
-    session: u64,
+    engine: Engine,
     rx: mpsc::Receiver<Result<School, Stop>>,
 }
 impl Drop for Job {
     fn drop(&mut self) {
-        unsafe { jadwali_highs_close(self.session) }
+        match &self.engine {
+            Engine::Highs(session) => unsafe { jadwali_highs_close(*session) },
+            Engine::CpSat(token, _) => unsafe { jadwali_cp_cancel(token.0) },
+        }
     }
 }
 impl Job {
@@ -322,12 +356,23 @@ impl Job {
         if session == 0 {
             return None;
         }
+        Self::spawn(Engine::Highs(session), a, warm, ms, goal, nodes)
+    }
+    pub(crate) fn cp_sat(a: School, warm: Vec<Lesson>, ms: i32, seed: i32) -> Option<Self> {
+        let token = unsafe { jadwali_cp_new() };
+        if token.is_null() { return None; }
+        Self::spawn(Engine::CpSat(Arc::new(Token(token)), seed), a, warm, ms,
+                    Goal::Feasible { max_changes: None }, 0)
+    }
+    pub(crate) fn is_cp(&self) -> bool { matches!(self.engine, Engine::CpSat(..)) }
+    fn spawn(engine: Engine, a: School, warm: Vec<Lesson>, ms: i32, goal: Goal, nodes: i32) -> Option<Self> {
         let (tx, rx) = mpsc::channel();
-        let job = Self { session, rx };
+        let job = Self { engine: engine.clone(), rx };
         std::thread::Builder::new()
-            .name("jadwali-highs".into())
+            .name(if job.is_cp() { "jadwali-cpsat" } else { "jadwali-highs" }.into())
+            .stack_size(8 * 1024 * 1024)
             .spawn(move || {
-                let _ = tx.send(run(&a, &warm, session, ms, goal, nodes));
+                let _ = tx.send(run(&a, &warm, &engine, ms, goal, nodes));
             })
             .ok()?;
         Some(job)
@@ -386,6 +431,21 @@ mod test {
         .unwrap();
         assert!(partial.lessons.iter().all(|l| b.lessons.contains(l)));
         assert_eq!(shortage(&b), 0);
+    }
+    #[test]
+    fn cp_sat_fills_missing_lessons_and_obeys_pins() {
+        let mut a = School::sample();
+        let pin = a.lessons[0];
+        assert!(pin.lock);
+        a.lessons.truncate(173);
+        for seed in [0,1] {
+            let job = Job::cp_sat(a.clone(), a.lessons.clone(), 10000, seed).unwrap();
+            assert!(job.is_cp());
+            let result = job.wait().expect("CP-SAT must complete the 180-lesson test case");
+            assert_eq!(result.lessons.len(),180);
+            assert!(result.lessons.contains(&pin));
+            assert!(conflicts(&result, false).is_empty());
+        }
     }
     #[test]
     fn native_ip() {

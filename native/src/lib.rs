@@ -93,6 +93,8 @@ struct App {
     retry_after: Option<std::time::Instant>,
     schedule_plan: strategy::Plan,
     search_counts: [usize; 4],
+    cp_runs: usize,
+    cp_complete: bool,
     highs_runs: usize,
     highs_complete: bool,
     #[cfg(any(target_os = "android", feature = "host-highs"))]
@@ -423,14 +425,15 @@ impl App {
     fn solver_job(&mut self) {
         if let Some(job) = &self.native_job {
             if let Some(outcome) = job.poll() {
+                let cp = job.is_cp();
                 self.native_job = None;
                 use highs::Stop;
                 // Relax the proximity objective after an unsuccessful warm start.
                 // A time limit is inconclusive. Retry on a new hint with more time.
-                let bounded = self.highs_runs == 1 && self.schedule_plan.nearly_complete;
-                let retry = matches!(outcome, Err(Stop::Limit))
+                let bounded = !cp && self.highs_runs == 1 && self.cp_runs == 0 && self.schedule_plan.nearly_complete;
+                let retry = matches!(outcome, Err(Stop::Limit | Stop::Error))
                     || (bounded && matches!(outcome, Err(Stop::Infeasible)));
-                if retry && self.highs_runs < 6 && self.time_left().as_millis() > 1250 {
+                if retry && self.highs_runs + self.cp_runs < 9 && self.time_left().as_millis() > 1250 {
                     self.retry_after =
                         Some(std::time::Instant::now() + std::time::Duration::from_millis(350));
                 }
@@ -443,7 +446,7 @@ impl App {
                             .unwrap_or(self.a())
                             .days
                             .clone();
-                        self.highs_complete = true;
+                        if cp { self.cp_complete = true; } else { self.highs_complete = true; }
                         self.accept_complete(answer, true);
                         None
                     }
@@ -495,17 +498,25 @@ impl App {
         let mut warm = self.candidate.as_ref().unwrap_or(source).lessons.clone();
         let mut model = source.clone();
         let mut ms = ms;
-        if self.highs_runs > 0 {
-            let mut seed = self.seed.wrapping_add((self.highs_runs * 733) as u32);
+        let round = self.highs_runs + self.cp_runs;
+        // After the first HiGHS attempt, use an unrestricted CP-SAT pass.
+        // Keep six HiGHS opportunities plus up to three CP-SAT attempts,
+        // sharing the selected wall-clock budget and a single worker slot.
+        let cp = self.cp_runs < 3 && self.highs_runs > self.cp_runs;
+        if round > 0 {
+            let mut seed = self.seed.wrapping_add((round * 733) as u32);
             solver::shuffle(&mut model.days, &mut seed);
-            if self.highs_runs % 2 == 0 {
+            if !cp && self.highs_runs % 2 == 0 {
                 warm.retain(|l| l.lock);
             }
             ms = (self.time_left().as_millis() / 2)
                 .min(20000)
                 .min(4000 + 4000 * self.highs_runs as u128) as i32;
         }
-        self.native_job = highs::Job::launch(
+        self.native_job = if cp {
+            highs::Job::cp_sat(model, warm, ms, self.cp_runs as i32)
+        } else {
+            highs::Job::launch(
             model,
             warm,
             ms,
@@ -518,10 +529,11 @@ impl App {
             } else {
                 (self.node_limit() / 10).clamp(1, 30000) as i32
             },
-        );
+            )
+        };
         if self.native_job.is_some() {
             self.feasibility_started = true;
-            self.highs_runs += 1;
+            if cp { self.cp_runs += 1; } else { self.highs_runs += 1; }
         } else {
             self.highs_skipped = Some("تعذّر بدء جلسة البحث");
         }
@@ -580,8 +592,17 @@ impl App {
         if self.native_job.is_some() {
             parts.push(if self.quality_mode.is_some() {
                 "HiGHS · تحسين جودة الجدول".into()
+            } else if self.native_job.as_ref().is_some_and(highs::Job::is_cp) {
+                "CP-SAT · البحث عن توزيع كامل".into()
             } else {
                 "HiGHS · البحث عن توزيع كامل".into()
+            });
+        }
+        if self.cp_runs > 0 {
+            parts.push(if self.cp_complete {
+                "CP-SAT وجد حلاً كاملاً".into()
+            } else {
+                format!("تشغيل CP-SAT {} مرة", self.cp_runs)
             });
         }
         if self.highs_runs > 0 {
@@ -593,7 +614,7 @@ impl App {
         }
         #[cfg(any(target_os = "android", feature = "host-highs"))]
         if let Some(reason) = self.highs_skipped {
-            parts.push(format!("HiGHS · {reason}"))
+            parts.push(reason.to_string())
         }
         parts.join(" · ")
     }
@@ -1935,6 +1956,8 @@ impl App {
                     self.quality_mode = None;
                 }
                 self.highs_runs = 0;
+                self.cp_runs = 0;
+                self.cp_complete = false;
                 self.tree = Tree::default();
                 self.endgames = Default::default();
                 self.relief = Default::default();
@@ -2200,6 +2223,85 @@ pub fn nav(id: &str) -> (&'static str, &'static str, &'static str) {
 #[cfg(test)]
 mod engine_tests {
     use super::*;
+    #[test]
+    fn first_run_clean_on_every_page_and_update_preserves_existing_users() {
+        let mut ui = Native::new("");
+        assert!(!ui.app.db.sample);
+        assert_eq!(ui.app.a(), &School::empty());
+        assert!(ui.app.db.versions.is_empty());
+        assert_eq!(ui.app.db.report.model, 1);
+        let mut fonts = render::Fonts::default();
+        for (page,_,_) in NAV {
+            ui.dispatch(&format!("nav:{page}"));
+            ui.render(&mut fonts,360.,780.,0.55);
+            assert!(ui.app.a().classes.is_empty() && ui.app.a().subjects.is_empty());
+            assert!(ui.app.a().teachers.is_empty() && ui.app.a().lessons.is_empty());
+            assert!(!ui.hits.iter().any(|(_,cmd)|cmd.contains(":sample")));
+        }
+        let mut existing = Native::with_test_school();
+        existing.app.db.school.name = "مؤسسة الاختبار".into();
+        existing.dispatch("snapshot");
+        let reopened = Native::new(&existing.snapshot());
+        assert_eq!(reopened.app.a(),existing.app.a());
+        assert_eq!(reopened.app.db.versions.len(), 1);
+    }
+    #[test]
+    fn deleting_a_confirmed_archive_entry_does_not_open_a_dropdown_or_touch_the_active_week() {
+        let mut ui = Native::with_test_school();
+        for title in ["أول", "ثان"] {
+            ui.app.db.versions.push(Version {
+                title: title.into(), date: String::new(), school: ui.app.a().clone(),
+            }.into());
+        }
+        let active = ui.app.a().clone();
+        let mut fonts = render::Fonts::default();
+        ui.dispatch("nav:archive");
+        press(&mut ui, &mut fonts,"open:confirm:remove-version:1");
+        ui.dispatch("back");
+        assert_eq!(ui.app.db.versions.len(),2);
+        ui.dispatch("remove-version:1");
+        assert_eq!(ui.app.db.versions.len(),2);
+        press(&mut ui,&mut fonts,"open:confirm:remove-version:1");
+        press(&mut ui,&mut fonts,"remove-version:1");
+        assert!(ui.dropdown.is_empty() && ui.app.modal.is_empty());
+        assert_eq!(ui.app.a(), &active);
+        assert_eq!(ui.app.db.versions.len(),1);
+        assert_eq!(Native::new(&ui.snapshot()).app.db.versions[0].title,"أول");
+        ui.dispatch("undo");
+        assert_eq!(ui.app.db.versions.len(),2);
+        ui.dispatch("redo");
+        assert_eq!(ui.app.db.versions.len(),1);
+    }
+    #[test]
+    fn user_daily_limits_grow_the_clock_and_survive_reopening() {
+        let mut ui = Native::new("");
+        for name in ["الأول","السادس"] {
+            ui.dispatch("open:gradeform:new");
+            ui.form.insert("name".into(),name.into());
+            ui.dispatch("submit");
+            assert_eq!(ui.app.modal,"","{}",ui.toast);
+        }
+        assert_eq!(ui.app.a().capacity(), 61);
+        assert_eq!(ui.app.a().period_limit(1,0),7);
+        assert_eq!(ui.app.a().period_limit(1,1),6);
+        ui.dispatch("nav:limits");
+        let mut fonts = render::Fonts::default();
+        for _ in 0..2 {press(&mut ui,&mut fonts,"counter:l0_0:1:12");}
+        press(&mut ui,&mut fonts,"limits");
+        let mut ui = Native::new(&ui.snapshot());
+        assert_eq!(ui.app.a().periods,8);
+        assert_eq!(ui.app.a().period_limit(0,0),8);
+        assert_eq!(ui.app.a().period_limit(0,1),6);
+        assert_eq!(ui.app.a().capacity(),63);
+        ui.dispatch("nav:classes");
+        ui.dispatch("open:class:0");
+        press(&mut ui,&mut fonts,"counter:d1:1:12");
+        press(&mut ui,&mut fonts,"submit");
+        assert_eq!(ui.app.a().period_limit(0,1),7);
+        assert_eq!(ui.app.a().period_limit(1,1),6);
+        assert_eq!(ui.app.a().capacity(),64);
+    }
+
     #[test]
     fn touch_dashboard_routes_palette_and_pencil() {
         let mut ui = Native::with_test_school();
@@ -2795,17 +2897,17 @@ mod engine_tests {
         app.schedule_plan.nearby = None;
         app.round = 5;
         let now = std::time::Instant::now();
-        while !app.highs_complete && now.elapsed().as_secs() < 12 {
+        while !app.cp_complete && !app.highs_complete && now.elapsed().as_secs() < 12 {
             app.solver_job();
             std::thread::sleep(std::time::Duration::from_millis(6));
         }
         assert!(
-            app.highs_runs >= 2,
+            app.highs_runs >= 1 && app.cp_runs >= 1,
             "{} attempts {:?}",
-            app.highs_runs,
+            app.highs_runs + app.cp_runs,
             app.highs_skipped
         );
-        assert!(app.highs_complete, "{:?}", app.highs_skipped);
+        assert!(app.cp_complete, "{:?}", app.highs_skipped);
         let solved = app.candidate.as_ref().unwrap();
         assert!(solved.lessons.contains(&pin));
         assert_eq!(solved.days, app.a().days);

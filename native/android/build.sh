@@ -18,9 +18,13 @@ for arch in ${ABIS:-x86_64 arm64-v8a armeabi-v7a}; do
  *) exit 2;;
  esac
  export RUSTFLAGS="-C linker=$ndk/${cc}29-clang -C link-arg=-Wl,-z,max-page-size=16384 -L native=$PWD/android/vendor/$arch"
+ if [ ! -s "android/vendor/$arch/libjadwali_cpsat.so" ]; then
+   echo "Build CP-SAT for $arch as described in native/README.md" >&2
+   exit 1
+ fi
  cargo build --offline --lib --release --locked --target "$target"
  mkdir -p "$dir/lib/$arch"
- cp target/"$target"/release/libjadwali.so android/vendor/"$arch"/libjadwali_highs.so "$dir/lib/$arch/"
+ cp target/"$target"/release/libjadwali.so android/vendor/"$arch"/libjadwali_highs.so android/vendor/"$arch"/libjadwali_cpsat.so "$dir/lib/$arch/"
  "$ndk/llvm-readelf" --dyn-syms --wide "$dir/lib/$arch/libjadwali.so" | grep 'ANativeActivity_onCreate'
 done
 "$tools/aapt" package -f -M android/AndroidManifest.xml -S android/res -A "$dir/assets" -I "${ANDROID_JAR:-$ANDROID_HOME/platforms/android-35/android.jar}" -F "$dir/raw.apk"

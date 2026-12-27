@@ -203,6 +203,24 @@ public final class MainActivity extends NativeActivity implements Runnable,
 
     private Uri result, destination;
 
+    // Called only after an explicit tap on "Import from clipboard".
+    // A copied file is usually a content URI, not its textual path.
+    public synchronized String clipboardBackup() {
+        android.content.ClipboardManager manager = getSystemService(android.content.ClipboardManager.class);
+        android.content.ClipData clip = manager == null ? null : manager.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) return null;
+        android.content.ClipData.Item item = clip.getItemAt(0);
+        Uri uri = item.getUri();
+        CharSequence text = item.getText();
+        if (uri == null && text != null && text.toString().trim().startsWith("content://"))
+            uri = Uri.parse(text.toString().trim());
+        if (uri != null && "content".equals(uri.getScheme())) {
+            result = uri;
+            return null;
+        }
+        return text == null ? null : text.toString();
+    }
+
     @Override protected synchronized void onActivityResult(int request, int status, Intent data) {
         super.onActivityResult(request, status, data);
         Uri uri = status == RESULT_OK && data != null ? data.getData() : null;

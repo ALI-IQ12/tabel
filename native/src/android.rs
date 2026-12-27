@@ -212,48 +212,18 @@ fn import(
     initial: bool,
 ) -> Jr<Option<String>> {
     if clipboard {
-        let name = e.new_string("clipboard")?;
-        let cm = e
-            .call_method(
-                activity,
-                "getSystemService",
-                "(Ljava/lang/String;)Ljava/lang/Object;",
-                &[(&name).into()],
-            )?
-            .l()?;
-        let clip = e
-            .call_method(&cm, "getPrimaryClip", "()Landroid/content/ClipData;", &[])?
-            .l()?;
-        if clip.is_null() {
-            return Ok(None);
+        let raw = e.call_method(activity, "clipboardBackup", "()Ljava/lang/String;", &[])?.l()?;
+        if !raw.is_null() {
+            let value: String = e.get_string(&JString::from(raw))?.into();
+            return Ok(Some(value));
         }
-        let obj = e
-            .call_method(
-                &clip,
-                "getItemAt",
-                "(I)Landroid/content/ClipData$Item;",
-                &[JValue::Int(0)],
-            )?
-            .l()?;
-        let text = e
-            .call_method(&obj, "getText", "()Ljava/lang/CharSequence;", &[])?
-            .l()?;
-        if text.is_null() {
-            return Ok(None);
-        }
-        let raw = JString::from(
-            e.call_method(text, "toString", "()Ljava/lang/String;", &[])?
-                .l()?,
-        );
-        let copy: String = e.get_string(&raw)?.into();
-        return Ok(Some(copy));
     }
     // Android can recreate the activity while DocumentsUI is in front.
     // A returned document takes precedence over the original launch intent.
     let picked = e
         .call_method(activity, "takeDocument", "()Landroid/net/Uri;", &[])?
         .l()?;
-    let uri = if initial && picked.is_null() {
+    let uri = if initial && !clipboard && picked.is_null() {
         let intent = e
             .call_method(activity, "getIntent", "()Landroid/content/Intent;", &[])?
             .l()?;
@@ -271,7 +241,7 @@ fn import(
     );
     let s: String = e.get_string(&scheme)?.into();
     if s != "content" {
-        return Ok(None);
+        return Ok(Some(String::new()));
     }
     let cr = e
         .call_method(
@@ -289,6 +259,9 @@ fn import(
             &[(&uri).into()],
         )?
         .l()?;
+    if stream.is_null() {
+        return Ok(Some(String::new()));
+    }
     let bytes = e.new_byte_array(16384)?;
     let read = (|| -> Jr<Vec<u8>> {
         let mut result = Vec::new();
@@ -370,6 +343,7 @@ fn system(
     ui: &mut Native,
     initial: bool,
     resumed: bool,
+    focused: bool,
     saving: &mut Option<Download>,
 ) {
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }.unwrap();
@@ -383,17 +357,25 @@ fn system(
         if std::mem::take(&mut ui.request_picker) {
             pick_backup(env, &activity)?;
         }
-        if initial || resumed || ui.request_import {
+        if initial || resumed || focused || ui.request_import {
             let clipboard = ui.request_import;
             ui.request_import = false;
-            if let Some(s) = import(env, &activity, clipboard, initial)? {
-                if s.is_empty() {
-                    ui.message("ملف غير صالح أو فارغ أو يتجاوز ١٥ ميغابايت")
+            let input = match import(env, &activity, clipboard, initial) {
+                Ok(value) => value,
+                Err(_) => {
+                    let _ = env.exception_clear();
+                    ui.message("تعذّر فتح النسخة. اختر ملف JSON مباشرة من «استعادة نسخة احتياطية» لمنح إذن القراءة.");
+                    return Ok(());
+                }
+            };
+            if let Some(s) = input {
+                if s.is_empty() || s.len() > 15_000_000 {
+                    ui.message("النسخة فارغة أو غير مقروءة أو تتجاوز ١٥ ميغابايت.")
                 } else {
                     ui.import(&s)
                 }
             } else if clipboard {
-                ui.message("افتح ملف JSON باستخدام جدولي أو انسخ محتواه أولًا")
+                ui.message("لم أجد نسخة في الحافظة. انسخ نص JSON أو اختر الملف من الاستعادة.")
             }
         }
         if resumed {
@@ -609,6 +591,7 @@ fn android_main(app: AndroidApp) {
     while !quit {
         let mut inputs = false;
         let mut resumed = false;
+        let mut focused = false;
         let timeout = if (entered.is_some() || glide.is_some()) && shown {
             // Account for software rendering and buffer presentation in
             // the frame budget instead of adding 16 ms after every draw.
@@ -652,10 +635,10 @@ fn android_main(app: AndroidApp) {
                     MainEvent::Pause => active = false,
                     MainEvent::Destroy => quit = true,
                     MainEvent::InputAvailable => inputs = true,
+                    MainEvent::GainedFocus => { focused = true; draw = true; insets = None; }
                     MainEvent::RedrawNeeded { .. }
                     | MainEvent::WindowResized { .. }
                     | MainEvent::ConfigChanged { .. }
-                    | MainEvent::GainedFocus
                     | MainEvent::ContentRectChanged { .. }
                     | MainEvent::InsetsChanged { .. } => {
                         insets = None;
@@ -840,15 +823,16 @@ fn android_main(app: AndroidApp) {
             }
             keep_awake = searching;
         }
-        if (shown || resumed)
+        if (shown || resumed || focused)
             && (first
+                || focused
                 || resumed
                 || ui.exit
                 || ui.outgoing.is_some()
                 || ui.request_import
                 || ui.request_picker)
         {
-            system(&app, &mut ui, first, resumed, &mut saving);
+            system(&app, &mut ui, first, resumed, focused, &mut saving);
             first = false;
             draw = true
         }

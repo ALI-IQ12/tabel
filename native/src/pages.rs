@@ -1238,6 +1238,7 @@ impl Native {
                 y += 233.;
                 button(b, &mut y, "استعادة نسخة الطوارئ", "recover", false);
                 button(b, &mut y, "استيراد نسخة من الحافظة", "read", false);
+                note(b, &mut y, "انسخ نص JSON كاملًا أو ملف النسخة. إذا لم يسمح مدير الملفات بالنسخ فاختر «استعادة نسخة احتياطية».");
             }
             "issues" => {
                 let check = conflicts(a, false);
