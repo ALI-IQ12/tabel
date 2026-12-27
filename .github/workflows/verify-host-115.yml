@@ -1,0 +1,58 @@
+name: Verify Jadwali CP-SAT and HiGHS against Rust constraints on Linux
+on:
+  push:
+    branches: [jadwali-release-check-13117]
+    paths: [.github/workflows/verify-host-115.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    if: github.repository == 'ALI-IQ12/tabel'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 9b9384ba089dd9ceac6ab39f770ded511d15a0fc
+          persist-credentials: false
+      - name: Verify native solver build origins
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '9b9384ba089dd9ceac6ab39f770ded511d15a0fc'
+          gh api repos/ALI-IQ12/tabel/actions/runs/52169272287 --jq .head_sha | grep -Fx 'c99062c0abd90f4d40ff52bf8ba236d068da354a'
+          gh api repos/ALI-IQ12/tabel/actions/runs/52168676717 --jq .head_sha | grep -Fx 'b239359b09e4e9a542b8a804b1003e78ccac55e5'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          path: libs
+          pattern: cpsat-*
+          merge-multiple: false
+          github-token: ${{ github.token }}
+          run-id: 52169272287
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          path: libs/host
+          name: host-highs
+          github-token: ${{ github.token }}
+          run-id: 52168676717
+      - name: Confirm independent solver libraries, architectures and licenses
+        run: |
+          set -eu
+          cp libs/cpsat-host/libjadwali_cpsat.so libs/host/
+          ls -lh libs/host
+          echo "LIBRARY_PATH=$PWD/libs/host" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$PWD/libs/host" >> "$GITHUB_ENV"
+      - name: Verify toolchain and resolve locked dependencies
+        working-directory: native
+        run: |
+          set -euo pipefail
+          rustup default stable
+          cargo fetch --locked
+      - name: Check CP-SAT, HiGHS, user data and native flows
+        working-directory: native
+        run: |
+          set -euo pipefail
+          grep -A5 'let delete_rect' src/pages.rs | grep -F '"حذف"'
+          cargo test --release --locked --offline --features host-highs --lib --tests --no-fail-fast -- --test-threads=1
