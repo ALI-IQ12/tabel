@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="iq.school.timetable" android:versionCode="113" android:versionName="1.31.17">
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>
   <application android:hasCode="true" android:label="جدولي المدرسي" android:allowBackup="false" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@style/JadwaliNative" android:supportsRtl="true">
-    <activity android:name=".JadwaliActivity" android:exported="true" android:configChanges="orientation|keyboardHidden|screenSize|uiMode">
+    <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|keyboardHidden|screenSize|uiMode">
       <meta-data android:name="android.app.lib_name" android:value="jadwali"/>
 
       <intent-filter>
@@ -9,12 +9,10 @@
         <category android:name="android.intent.category.DEFAULT"/>
         <data android:scheme="content" android:mimeType="application/json"/>
       </intent-filter>
-    </activity>
-    <activity-alias android:name=".MainActivity" android:targetActivity=".JadwaliActivity" android:exported="true">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.LAUNCHER"/>
       </intent-filter>
-    </activity-alias>
+    </activity>
   </application>
 </manifest>

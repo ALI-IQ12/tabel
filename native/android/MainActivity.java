@@ -18,7 +18,7 @@ import android.widget.TextView;
 
 // Android owns the document picker and the text input connection. No
 // keyboard, key map, or input method service is bundled in the application.
-public final class JadwaliActivity extends NativeActivity implements Runnable,
+public final class MainActivity extends NativeActivity implements Runnable,
         DialogInterface.OnClickListener, DialogInterface.OnDismissListener,
         TextView.OnEditorActionListener {
     // Read a single snapshot from the previous Android package's database.

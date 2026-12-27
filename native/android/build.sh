@@ -8,7 +8,7 @@ mkdir -p "$dir/assets/licenses" "$dir/lib"
 cp assets/*LICENSE* android/licenses/* "$dir/assets/licenses"
 platform=${ANDROID_JAR:-$ANDROID_HOME/platforms/android-35/android.jar}
 mkdir -p "$dir/classes"
-java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -bootclasspath "$platform" -d "$dir/classes" android/JadwaliActivity.java
+java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -bootclasspath "$platform" -d "$dir/classes" android/MainActivity.java
 "$tools/d8" --min-api 29 --lib "$platform" --output "$dir" "$dir/classes/iq/school/timetable/"*.class
 for arch in ${ABIS:-x86_64 arm64-v8a armeabi-v7a}; do
  case $arch in
