@@ -1,0 +1,30 @@
+name: Format the changed Rust modules on the Android 1.31.18 branch
+on:
+  push:
+    branches: [jadwali-release-check-13117]
+    paths: [.github/workflows/format-native-18.yml]
+permissions:
+  contents: write
+jobs:
+  format:
+    if: github.repository == 'ALI-IQ12/tabel' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: jadwali-v1.31.18
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '491d8b987fc0b7b0a23a35ccd5e6df0c20d0d5d5'
+          rustfmt --edition 2021 --config skip_children=true native/src/{android,backup,forms,highs,lib,library,model,native,pages,render,theme}.rs native/tests/distribution.rs
+          git diff --check
+          git diff --stat
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -u native/src native/tests/distribution.rs
+          if ! git diff --cached --quiet; then
+            git commit -m 'Format changed native sources with rustfmt'
+            git push origin HEAD:refs/heads/jadwali-v1.31.18
+          fi
+          git rev-parse HEAD
