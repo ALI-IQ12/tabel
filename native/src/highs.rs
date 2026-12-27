@@ -1,0 +1,403 @@
+//! Sparse integer model for the original Jadwali HiGHS bridge.
+//! A column represents one possible (section, subject, teacher, time).
+//! Hard pins are fixed bounds. The incumbent is a hint, not a constraint.
+mod quality;
+use crate::{
+    model::*,
+    solver::{conflicts, shortage},
+};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::mpsc,
+};
+
+#[link(name = "jadwali_highs")]
+extern "C" {
+    fn jadwali_highs_version() -> i32;
+    fn jadwali_highs_session() -> u64;
+    fn jadwali_highs_close(session: u64);
+    fn jadwali_highs_solve(
+        model: *const Model,
+        session: u64,
+        millis: i32,
+        nodes: i32,
+        first: i32,
+    ) -> i32;
+}
+pub fn version() -> i32 {
+    unsafe { jadwali_highs_version() }
+}
+#[repr(C)]
+struct Model {
+    columns: i32,
+    rows: i32,
+    nonzeros: i32,
+    warm_count: i32,
+    start: *const i32,
+    index: *const i32,
+    value: *const f64,
+    cost: *const f64,
+    lower: *const f64,
+    upper: *const f64,
+    row_lower: *const f64,
+    row_upper: *const f64,
+    warm_index: *const i32,
+    solution: *mut f64,
+}
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Key {
+    Retained,
+    Need(usize, usize),
+    Day(usize, usize, usize),
+    Early(usize, usize, usize),
+    Class(usize, usize),
+    ClassDay(usize, usize),
+    Teacher(usize, usize),
+    Week(usize),
+    Daily(usize, usize),
+    Chain(usize, usize, usize),
+}
+#[derive(Default)]
+struct Rows {
+    map: BTreeMap<Key, (usize, usize, Vec<i32>)>,
+    nnz: usize,
+}
+impl Rows {
+    fn add(&mut self, key: Key, min: usize, max: usize, col: i32) {
+        self.map
+            .entry(key)
+            .or_insert_with(|| (min, max, Vec::new()))
+            .2
+            .push(col);
+        self.nnz += 1;
+    }
+}
+#[derive(Debug, PartialEq)]
+pub enum Stop {
+    Size,
+    Infeasible,
+    Limit,
+    Error,
+    Invalid,
+}
+#[derive(Clone, Copy)]
+pub(crate) enum Goal {
+    Feasible { max_changes: Option<usize> },
+    Improve(usize, [usize; 3]),
+}
+fn run(
+    a: &School,
+    warm: &[Lesson],
+    session: u64,
+    millis: i32,
+    goal_kind: Goal,
+    nodes: i32,
+) -> Result<School, Stop> {
+    let started = std::time::Instant::now();
+    let minimum = match goal_kind {
+        Goal::Feasible {
+            max_changes: Some(n),
+        } => a.lessons.len().saturating_sub(n),
+        _ => 0,
+    };
+    let warm = warm.iter().copied().collect::<HashSet<_>>();
+    let mut retained_count = 0;
+    if !a.verify() || a.want() == 0 || !conflicts(a, true).is_empty() {
+        return Err(Stop::Invalid);
+    }
+    let pinned: HashSet<_> = a
+        .lessons
+        .iter()
+        .filter(|l| l.lock)
+        .map(|l| (l.c, l.k))
+        .collect();
+    let saved: HashSet<_> = a.lessons.iter().copied().collect();
+    let mut rows = Rows::default();
+    let mut columns = Vec::new();
+    let mut costs = Vec::new();
+    let mut lower = Vec::new();
+    let mut hint = Vec::new();
+    for (c, cl) in a.classes.iter().enumerate() {
+        for (s, &goal) in cl.goals.iter().enumerate().filter(|(_, g)| **g > 0) {
+            let (cap, cover) = a.rule(c, s);
+            let teachers = a.qualifies(c, s);
+            let late = a.late_repeat(c, s);
+            let offset = columns.len();
+            for &d in &a.days {
+                let dayoffset = columns.len();
+                for p in 0..a.period_limit(c, d) {
+                    if a.subjects[s].blocked.contains(&p) {
+                        continue;
+                    }
+                    let k = d * 16 + p;
+                    for &t in &teachers {
+                        let teacher = &a.teachers[t];
+                        if !teacher.available(c, s, k) {
+                            continue;
+                        }
+                        let l = Lesson {
+                            c,
+                            s,
+                            t,
+                            k,
+                            lock: pinned.contains(&(c, k)),
+                        };
+                        let was = saved.contains(&l);
+                        if l.lock && !was {
+                            continue;
+                        }
+                        let i = columns.len() as i32;
+                        if i >= 30000 || rows.map.len() > 30000 || rows.nnz > 350000 {
+                            return Err(Stop::Size);
+                        }
+                        if warm.contains(&l) {
+                            hint.push(i)
+                        }
+                        if was && minimum > 0 {
+                            retained_count += 1;
+                            rows.add(Key::Retained, minimum, saved.len(), i);
+                        }
+                        columns.push(l);
+                        lower.push(if l.lock { 1. } else { 0. });
+                        let retained = if !was {
+                            0.
+                        } else if matches!(goal_kind, Goal::Improve(0, _)) {
+                            -1_000_000.
+                        } else {
+                            -1.
+                        };
+                        let morning = if matches!(goal_kind, Goal::Improve(1, _)) {
+                            let weight = (a.subjects[s].morning - 1) as f64 * 2.
+                                + if goal >= 5 { 0.6 } else { 0. };
+                            p as f64 * weight
+                        } else {
+                            0.
+                        };
+                        costs.push(retained + morning);
+                        rows.add(Key::Need(c, s), goal, goal, i);
+                        rows.add(Key::Class(c, k), 0, 1, i);
+                        if a.classes[c].flexible[d] {
+                            rows.add(Key::ClassDay(c, d), 0, a.cap(c, d), i);
+                        }
+                        rows.add(Key::Teacher(t, k), 0, 1, i);
+                        rows.add(Key::Day(c, s, d), usize::from(cover.contains(&d)), cap, i);
+                        if late && !(5..=6).contains(&p) {
+                            rows.add(Key::Early(c, s, d), 0, 1, i)
+                        }
+                        if teacher.load > 0 {
+                            rows.add(Key::Week(t), 0, teacher.load, i)
+                        }
+                        if teacher.max > 0 {
+                            rows.add(Key::Daily(t, d), 0, teacher.max, i)
+                        }
+                        let m = teacher.chain;
+                        if m > 0 && m < a.periods {
+                            for start in p.saturating_sub(m)..=p.min(a.periods - m - 1) {
+                                rows.add(Key::Chain(t, d, start), 0, m, i)
+                            }
+                        }
+                    }
+                }
+                if columns.len() == dayoffset && cover.contains(&d) {
+                    return Err(Stop::Infeasible);
+                }
+            }
+            if columns.len() - offset < goal {
+                return Err(Stop::Infeasible);
+            }
+        }
+    }
+    if retained_count < minimum {
+        return Err(Stop::Infeasible);
+    }
+    if rows.map.len() > 30000 || rows.nnz > 350000 {
+        return Err(Stop::Size);
+    }
+    let mut start = vec![0i32];
+    let mut index = Vec::new();
+    let mut lo = Vec::new();
+    let mut hi = Vec::new();
+    for (_, (min, max, mut idx)) in rows.map {
+        lo.push(min as f64);
+        hi.push(max as f64);
+        index.append(&mut idx);
+        start.push(index.len() as i32);
+    }
+    let mut value = vec![1.0; index.len()];
+    let mut upper = vec![1.0; columns.len()];
+    if let Goal::Improve(mode, weights) = goal_kind {
+        let quality = quality::Quality::build(a, &columns, mode, weights)?;
+        for (cost, max) in quality.variables {
+            costs.push(cost);
+            lower.push(0.);
+            upper.push(max);
+        }
+        for (mut pos, mut neg, min, max) in quality.bounds {
+            index.append(&mut pos);
+            value.resize(index.len(), 1.);
+            index.append(&mut neg);
+            value.resize(index.len(), -1.);
+            lo.push(min);
+            hi.push(max);
+            start.push(index.len() as i32);
+        }
+        if costs.len() > 30000 || lo.len() > 30000 || index.len() > 350000 {
+            return Err(Stop::Size);
+        }
+    }
+    let mut answer = vec![0.0; costs.len()];
+    let model = Model {
+        columns: costs.len() as i32,
+        rows: lo.len() as i32,
+        nonzeros: index.len() as i32,
+        warm_count: hint.len() as i32,
+        start: start.as_ptr(),
+        index: index.as_ptr(),
+        value: value.as_ptr(),
+        cost: costs.as_ptr(),
+        lower: lower.as_ptr(),
+        upper: upper.as_ptr(),
+        row_lower: lo.as_ptr(),
+        row_upper: hi.as_ptr(),
+        warm_index: hint.as_ptr(),
+        solution: answer.as_mut_ptr(),
+    };
+    let remaining = millis.saturating_sub(started.elapsed().as_millis() as i32);
+    if remaining <= 0 {
+        return Err(Stop::Limit);
+    }
+    let first = i32::from(matches!(goal_kind, Goal::Feasible { .. }));
+    let rc = unsafe { jadwali_highs_solve(&model, session, remaining, nodes, first) };
+    match rc {
+        1 | 2 => {}
+        0 => return Err(Stop::Limit),
+        3 => return Err(Stop::Infeasible),
+        _ => return Err(Stop::Error),
+    }
+    let mut result = a.clone();
+    result.approved = false;
+    result.lessons = columns
+        .into_iter()
+        .zip(answer)
+        .filter_map(|(l, x)| (x > 0.5).then_some(l))
+        .collect();
+    if result.lessons.iter().filter(|l| saved.contains(l)).count() < minimum
+        || result.lessons.len() != a.want()
+        || shortage(&result) > 0
+        || a.lessons
+            .iter()
+            .any(|l| l.lock && !result.lessons.contains(l))
+        || !conflicts(&result, false).is_empty()
+    {
+        return Err(Stop::Invalid);
+    }
+    Ok(result)
+}
+pub struct Job {
+    session: u64,
+    rx: mpsc::Receiver<Result<School, Stop>>,
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        unsafe { jadwali_highs_close(self.session) }
+    }
+}
+impl Job {
+    pub fn start(a: School, ms: i32, mode: usize) -> Option<Self> {
+        let goal = if shortage(&a) == 0 {
+            Goal::Improve(mode, [2; 3])
+        } else {
+            Goal::Feasible { max_changes: None }
+        };
+        Self::launch(a.clone(), a.lessons, ms, goal, 600_000)
+    }
+    pub(crate) fn launch(
+        a: School,
+        warm: Vec<Lesson>,
+        ms: i32,
+        goal: Goal,
+        nodes: i32,
+    ) -> Option<Self> {
+        let session = unsafe { jadwali_highs_session() };
+        if session == 0 {
+            return None;
+        }
+        let (tx, rx) = mpsc::channel();
+        let job = Self { session, rx };
+        std::thread::Builder::new()
+            .name("jadwali-highs".into())
+            .spawn(move || {
+                let _ = tx.send(run(&a, &warm, session, ms, goal, nodes));
+            })
+            .ok()?;
+        Some(job)
+    }
+    pub fn poll(&self) -> Option<Result<School, Stop>> {
+        match self.rx.try_recv() {
+            Ok(x) => Some(x),
+            Err(mpsc::TryRecvError::Empty) => None,
+            _ => Some(Err(Stop::Error)),
+        }
+    }
+    pub fn wait(self) -> Option<School> {
+        self.rx.recv().ok()?.ok()
+    }
+}
+#[cfg(test)]
+mod test {
+    use super::*;
+    #[test]
+    fn quality_and_retention_on_the_native_solver() {
+        let mut a = School::sample();
+        a.classes.truncate(1);
+        a.lessons.retain(|l| l.c == 0);
+        for t in &mut a.teachers {
+            t.classes.clear();
+        }
+        assert!(a.verify());
+        for mode in 0..3 {
+            let b = Job::launch(
+                a.clone(),
+                a.lessons.clone(),
+                2500,
+                Goal::Improve(mode, [1, 2, 3]),
+                3000,
+            )
+            .unwrap()
+            .wait()
+            .expect("valid warm start");
+            assert!(conflicts(&b, false).is_empty());
+            assert_eq!(shortage(&b), 0);
+            assert!(b.lessons.contains(&a.lessons[0]));
+        }
+        let mut partial = a.clone();
+        partial.lessons.truncate(26);
+        let b = Job::launch(
+            partial.clone(),
+            a.lessons.clone(),
+            2000,
+            Goal::Feasible {
+                max_changes: Some(0),
+            },
+            30000,
+        )
+        .unwrap()
+        .wait()
+        .unwrap();
+        assert!(partial.lessons.iter().all(|l| b.lessons.contains(l)));
+        assert_eq!(shortage(&b), 0);
+    }
+    #[test]
+    fn native_ip() {
+        assert!(version() > 10000);
+        let mut a = School::sample();
+        a.lessons.retain(|l| l.lock);
+        let b = Job::start(a.clone(), 10000, 1)
+            .unwrap()
+            .wait()
+            .expect("complete schedule");
+        assert!(conflicts(&b, false).is_empty());
+        assert_eq!(b.lessons.len(), 180);
+        assert!(b.lessons.contains(&a.lessons[0]));
+    }
+}

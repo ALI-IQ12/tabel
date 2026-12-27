@@ -1,0 +1,224 @@
+package iq.school.timetable;
+
+import android.app.NativeActivity;
+import android.content.Intent;
+import android.net.Uri;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.graphics.drawable.GradientDrawable;
+import android.text.InputType;
+import android.text.method.DigitsKeyListener;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+
+// Android owns the document picker and the text input connection. No
+// keyboard, key map, or input method service is bundled in the application.
+public final class JadwaliActivity extends NativeActivity implements Runnable,
+        DialogInterface.OnClickListener, DialogInterface.OnDismissListener,
+        TextView.OnEditorActionListener {
+    // Read a single snapshot from the previous Android package's database.
+    // Only the fixed school tables are needed, never the audit log.
+    public String legacyBackup() throws org.json.JSONException {
+        java.io.File old = getDatabasePath("iraqi_school_timetable.db");
+        if (!old.isFile()) return null;
+        org.json.JSONObject tables = new org.json.JSONObject();
+        String[] names = {
+            "academic_years",
+            "school_settings",
+            "stages",
+            "grades",
+            "sections",
+            "subjects",
+            "teachers",
+            "teacher_subjects",
+            "teacher_grades",
+            "teacher_subject_grades",
+            "school_days",
+            "time_slots",
+            "subject_blocked_slots",
+            "teacher_availability",
+            "section_subject_requirements",
+            "rooms",
+            "timetable_versions",
+            "timetable_entries"
+        };
+        try (android.database.sqlite.SQLiteDatabase database =
+                android.database.sqlite.SQLiteDatabase.openDatabase(old.getAbsolutePath(), null,
+                android.database.sqlite.SQLiteDatabase.OPEN_READONLY |
+                android.database.sqlite.SQLiteDatabase.NO_LOCALIZED_COLLATORS)) {
+            for (String name : names) {
+                org.json.JSONArray rows = new org.json.JSONArray();
+                try (android.database.Cursor c = database.rawQuery("SELECT * FROM " + name, null)) {
+                    String[] columns = c.getColumnNames();
+                    while (c.moveToNext()) {
+                        org.json.JSONObject row = new org.json.JSONObject();
+                        for (int i=0; i<columns.length; i++) {
+                            switch (c.getType(i)) {
+                                case android.database.Cursor.FIELD_TYPE_INTEGER:
+                                    row.put(columns[i], c.getLong(i)); break;
+                                case android.database.Cursor.FIELD_TYPE_FLOAT:
+                                    row.put(columns[i], c.getDouble(i)); break;
+                                case android.database.Cursor.FIELD_TYPE_STRING:
+                                    row.put(columns[i], c.getString(i)); break;
+                                default: row.put(columns[i], org.json.JSONObject.NULL);
+                            }
+                        }
+                        rows.put(row);
+                    }
+                }
+                tables.put(name,rows);
+            }
+        }
+        return new org.json.JSONObject().put("format","iraqi_school_timetable_backup")
+                .put("tables", tables).toString();
+    }
+
+    private String initialText, editorTitle, textResult;
+    private int inputKind;
+    private boolean night;
+    private AlertDialog dialog;
+    private EditText editor;
+
+    // Keep the other flags, including Android's edge-to-edge layout, intact.
+    public void setDarkStatusIcons(final boolean dark) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                View decor = getWindow().getDecorView();
+                int flags = decor.getSystemUiVisibility();
+                int mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                decor.setSystemUiVisibility(dark ? flags | mask : flags & ~mask);
+            }
+        });
+    }
+
+    // Called from the NativeActivity worker. View work belongs on Android's UI thread.
+    public synchronized void requestText(String label, String text, int kind, boolean dark) {
+        editorTitle = label;
+        initialText = text;
+        inputKind = kind;
+        night = dark;
+        textResult = null;
+        runOnUiThread(this);
+    }
+
+    @Override public synchronized void run() {
+        if (isFinishing() || isDestroyed()) {
+            textResult = "0";
+            return;
+        }
+        int style = night ? android.R.style.Theme_Material_Dialog_Alert
+                          : android.R.style.Theme_Material_Light_Dialog_Alert;
+        AlertDialog.Builder builder = new AlertDialog.Builder(this, style);
+        editor = new EditText(builder.getContext());
+        editor.setSingleLine(true);
+        int kind = InputType.TYPE_CLASS_TEXT;
+        String digits = "0123456789٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹";
+        if (inputKind >= 1 && inputKind <= 3) {
+            if (inputKind == 1) {
+                kind = InputType.TYPE_CLASS_NUMBER;
+            } else if (inputKind == 2) {
+                digits += ":";
+                kind = InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_TIME;
+            } else {
+                digits += "/-.";
+                kind = InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_DATE;
+            }
+            editor.setKeyListener(DigitsKeyListener.getInstance(digits));
+            editor.setRawInputType(kind);
+            editor.setTextDirection(View.TEXT_DIRECTION_LTR);
+        } else {
+            if (inputKind == 5) kind |= InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+            editor.setInputType(kind);
+            editor.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
+        }
+        editor.setText(initialText);
+        initialText = null;
+        editor.setSelection(editor.length());
+        editor.setSelectAllOnFocus(inputKind >= 1 && inputKind <= 3);
+        editor.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI |
+                (inputKind == 4 ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_DONE));
+        editor.setOnEditorActionListener(this);
+        float dp = getResources().getDisplayMetrics().density;
+        int inset = Math.round(20 * dp);
+        FrameLayout panelContent = new FrameLayout(builder.getContext());
+        panelContent.setPadding(inset, inset / 2, inset, 0);
+        panelContent.addView(editor,FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT);
+        dialog = builder.setTitle(editorTitle).setView(panelContent)
+                .setPositiveButton(inputKind == 4 ? "بحث" : "تم", this)
+                .setNegativeButton("إلغاء", this).create();
+        dialog.setOnDismissListener(this);
+        dialog.getWindow().getDecorView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        GradientDrawable panel = new GradientDrawable();
+        panel.setColor(night ? 0xff000000 : 0xffffffff);
+        panel.setCornerRadius(22 * dp);
+        panel.setStroke(Math.max(1, Math.round(dp)), night ? 0xff303039 : 0xffe9eaf3);
+        dialog.getWindow().setBackgroundDrawable(panel);
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        dialog.show();
+        int accent = night ? 0xffbcb9ff : 0xff5146d9;
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(accent);
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(accent);
+        editor.requestFocus();
+    }
+
+    @Override public boolean onEditorAction(TextView field, int action, KeyEvent event) {
+        if (action == EditorInfo.IME_ACTION_DONE || action == EditorInfo.IME_ACTION_SEARCH
+                || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                    && event.getAction() == KeyEvent.ACTION_DOWN)) {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            return true;
+        }
+        return false;
+    }
+
+    @Override public void onClick(DialogInterface d, int which) {
+        if (which == DialogInterface.BUTTON_POSITIVE) initialText = editor.getText().toString();
+        else initialText = null;
+    }
+
+    @Override public synchronized void onDismiss(DialogInterface d) {
+        if (dialog != d) return;
+        textResult = initialText == null ? "0" : "1" + initialText;
+        initialText = null;
+        editor = null;
+        dialog = null;
+    }
+
+    public synchronized String takeText() {
+        String result = textResult;
+        textResult = null;
+        return result;
+    }
+
+    @Override protected void onDestroy() {
+        if (dialog != null) dialog.dismiss();
+        super.onDestroy();
+    }
+
+    private Uri result, destination;
+
+    @Override protected synchronized void onActivityResult(int request, int status, Intent data) {
+        super.onActivityResult(request, status, data);
+        Uri uri = status == RESULT_OK && data != null ? data.getData() : null;
+        if (request == 41) result = uri;
+        if (request == 42) destination = uri;
+    }
+
+    public synchronized Uri takeDestination() {
+        Uri uri = destination;
+        destination = null;
+        return uri;
+    }
+
+    public synchronized Uri takeDocument() {
+        Uri uri = result;
+        result = null;
+        return uri;
+    }
+}

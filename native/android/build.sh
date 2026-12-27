@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -eu
+cd "$(dirname "$0")/.."
+tools=${APK_TOOLS:-$ANDROID_HOME/build-tools/35.0.0}
+ndk=${ANDROID_NDK_HOME:?}/toolchains/llvm/prebuilt/linux-x86_64/bin
+dir=$(mktemp -d)
+mkdir -p "$dir/assets/licenses" "$dir/lib"
+cp assets/*LICENSE* android/licenses/* "$dir/assets/licenses"
+platform=${ANDROID_JAR:-$ANDROID_HOME/platforms/android-35/android.jar}
+mkdir -p "$dir/classes"
+java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -bootclasspath "$platform" -d "$dir/classes" android/JadwaliActivity.java
+"$tools/d8" --min-api 29 --lib "$platform" --output "$dir" "$dir/classes/iq/school/timetable/"*.class
+for arch in ${ABIS:-x86_64 arm64-v8a armeabi-v7a}; do
+ case $arch in
+ x86_64) target=x86_64-linux-android; cc=$target;;
+ arm64-v8a) target=aarch64-linux-android; cc=$target;;
+ armeabi-v7a) target=armv7-linux-androideabi; cc=armv7a-linux-androideabi;;
+ *) exit 2;;
+ esac
+ export RUSTFLAGS="-C linker=$ndk/${cc}29-clang -C link-arg=-Wl,-z,max-page-size=16384 -L native=$PWD/android/vendor/$arch"
+ cargo build --offline --lib --release --locked --target "$target"
+ mkdir -p "$dir/lib/$arch"
+ cp target/"$target"/release/libjadwali.so android/vendor/"$arch"/libjadwali_highs.so "$dir/lib/$arch/"
+ "$ndk/llvm-readelf" --dyn-syms --wide "$dir/lib/$arch/libjadwali.so" | grep 'ANativeActivity_onCreate'
+done
+"$tools/aapt" package -f -M android/AndroidManifest.xml -S android/res -A "$dir/assets" -I "${ANDROID_JAR:-$ANDROID_HOME/platforms/android-35/android.jar}" -F "$dir/raw.apk"
+(cd "$dir"; zip -qr raw.apk lib classes.dex)
+"$tools/zipalign" -P 16 -f 4 "$dir/raw.apk" "$dir/aligned.apk"
+if [[ -n "${JADWALI_RELEASE_SIGNER:-}" ]]; then
+ for arch in x86_64 arm64-v8a armeabi-v7a; do
+   test -f "$dir/lib/$arch/libjadwali.so"
+ done
+ "$JADWALI_RELEASE_SIGNER" "$dir/aligned.apk" "${JADWALI_OUTPUT:?Choose a new output path}"
+ exit 0
+fi
+key="$HOME/.jadwali-lab/debug.jks"
+if [[ ! -f "$key" ]]; then
+ mkdir -p "$(dirname "$key")"
+ keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -dname "CN=Jadwali native local QA" -validity 3650 >/dev/null
+fi
+"$tools/apksigner" sign --ks "$key" --ks-pass pass:android --key-pass pass:android --v4-signing-enabled false --out target/qa.apk "$dir/aligned.apk"
+"$tools/apksigner" verify --verbose target/qa.apk

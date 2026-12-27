@@ -1,0 +1,187 @@
+//! Read-only suggestion trials. Evaluate at most 36 individual conditions,
+//! Simulate on a clone. Review of explicit changes and a second approval precede saving.
+use crate::{model::*, solver::*};
+#[derive(Clone, Copy)]
+enum Rule {
+    Subject(usize, usize),
+    Teacher(usize, usize),
+    Scoped(usize, (usize, Option<usize>, Option<usize>)),
+    Pin(Lesson),
+    Repeat(usize, usize, usize),
+    Chain(usize, usize),
+}
+impl Rule {
+    fn relax(self, a: &mut School) -> String {
+        match self {
+            Self::Subject(s, p) => {
+                a.subjects[s].blocked.retain(|&n| n != p);
+                format!("السماح بمادة {} في الحصة {}.", a.subjects[s].name, NUM[p])
+            }
+            Self::Teacher(t, k) => {
+                a.teachers[t].off.retain(|&n| n != k);
+                format!(
+                    "إتاحة {} يوم {} في الحصة {}.",
+                    a.teachers[t].name,
+                    DAYS[k / 16],
+                    NUM[k % 16]
+                )
+            }
+            Self::Scoped(t, (k, c, s)) => {
+                a.teachers[t].scoped.retain(|&z| z != (k, c, s));
+                format!(
+                    "إتاحة {} يوم {} في الحصة {} · {} · {}.",
+                    a.teachers[t].name,
+                    DAYS[k / 16],
+                    NUM[k % 16],
+                    c.map_or("جميع الشعب", |c| a.classes[c].name.as_str()),
+                    s.map_or("جميع المواد", |s| a.subjects[s].name.as_str())
+                )
+            }
+            Self::Repeat(c, s, cap) => {
+                a.classes[c].caps[s] = cap;
+                format!(
+                    "السماح بتكرار {} حتى {} في اليوم لشعبة {} فقط.",
+                    a.subjects[s].name, cap, a.classes[c].name
+                )
+            }
+            Self::Chain(t, n) => {
+                a.teachers[t].chain = n;
+                format!(
+                    "رفع حد الحصص المتتالية للمعلّم {} إلى {}.",
+                    a.teachers[t].name, n
+                )
+            }
+            Self::Pin(l) => {
+                for z in &mut a.lessons {
+                    if *z == l {
+                        z.lock = false
+                    }
+                }
+                format!(
+                    "فك تثبيت {} لشعبة {} يوم {} في الحصة {}.",
+                    a.subjects[l.s].name,
+                    a.classes[l.c].name,
+                    DAYS[l.k / 16],
+                    NUM[l.k % 16]
+                )
+            }
+        }
+    }
+}
+#[derive(Default)]
+pub struct Trial {
+    choices: Vec<(Rule, Option<Rule>)>,
+    pub suggestions: Vec<String>,
+    pub answer: Option<School>,
+    pub approved: bool,
+    pub before: usize,
+    pub released: Vec<Lesson>,
+}
+impl Trial {
+    pub fn new(a: &School) -> Self {
+        let mut rules = Vec::new();
+        for (s, sub) in a.subjects.iter().enumerate() {
+            rules.extend(sub.blocked.iter().map(|&p| Rule::Subject(s, p)))
+        }
+        for (t, teacher) in a.teachers.iter().enumerate() {
+            rules.extend(teacher.off.iter().map(|&k| Rule::Teacher(t, k)));
+            rules.extend(teacher.scoped.iter().map(|&r| Rule::Scoped(t, r)));
+        }
+        rules.extend(a.lessons.iter().filter(|l| l.lock).copied().map(Rule::Pin));
+        let needs = deficits(a);
+        let mut focus = vec![];
+        for &(c, s, _) in &needs {
+            let ts = a.qualifies(c, s);
+            let (max, _) = a.rule(c, s);
+            if max < a.classes[c].goals[s] && max < 3 {
+                focus.push(Rule::Repeat(c, s, max + 1));
+            }
+            for &t in &ts {
+                let n = a.teachers[t].chain;
+                if n > 0 && n < a.periods {
+                    focus.push(Rule::Chain(t, n + 1));
+                }
+            }
+        }
+        rules.sort_by_key(|rule| {
+            !needs.iter().any(|&(c, s, _)| match *rule {
+                Rule::Subject(id, _) => s == id,
+                Rule::Teacher(t, _) | Rule::Scoped(t, _) => a.teachers[t].qualified(c, s),
+                Rule::Pin(l) => l.c == c || a.teachers[l.t].qualified(c, s),
+                _ => false,
+            })
+        });
+        if shortage(a) > 0 {
+            rules.splice(0..0, focus);
+        }
+        rules.truncate(36);
+        let mut choices = rules.iter().map(|&r| (r, None)).collect::<Vec<_>>();
+        for (i, &x) in rules.iter().enumerate() {
+            choices.extend(rules[i + 1..].iter().map(|&y| (x, Some(y))))
+        }
+        choices.truncate(72);
+        Self {
+            choices,
+            before: shortage(a),
+            ..Default::default()
+        }
+    }
+    pub fn len(&self) -> usize {
+        self.choices.len()
+    }
+    pub fn step(&mut self, base: &School, i: usize) -> bool {
+        let Some(&(first, other)) = self.choices.get(i) else {
+            return false;
+        };
+        let mut trial = base.clone();
+        let mut notes = vec![first.relax(&mut trial)];
+        if let Some(second) = other {
+            notes.push(second.relax(&mut trial))
+        }
+        if trial.want() == 0 || !conflicts(&trial, true).is_empty() {
+            return false;
+        }
+        let released: Vec<_> = base
+            .lessons
+            .iter()
+            .filter(|l| l.lock && !trial.lessons.contains(l))
+            .copied()
+            .collect();
+        if !conflicts(&trial, false).is_empty() {
+            trial.lessons.retain(|l| l.lock);
+        }
+        if !trial.lessons.is_empty() {
+            trial.lessons = repair_chain(&trial, 919 + i as u32, 0, 10);
+        }
+        if shortage(&trial) > 0 || !conflicts(&trial, false).is_empty() {
+            trial.lessons = attempt(&trial, 919 + i as u32, 1, true);
+        }
+        if shortage(&trial) == 0 && conflicts(&trial, false).is_empty() {
+            if !trial.verify()
+                || base
+                    .lessons
+                    .iter()
+                    .any(|l| l.lock && !released.contains(l) && !trial.lessons.contains(l))
+            {
+                return false;
+            }
+            self.released = released;
+            self.answer = Some(trial);
+            self.suggestions = notes;
+            true
+        } else {
+            false
+        }
+    }
+}
+#[test]
+fn temporary_only() {
+    let mut a = School::sample();
+    a.subjects[1].blocked.push(0);
+    let before = a.clone();
+    assert!(!conflicts(&a, true).is_empty());
+    let mut trial = Trial::new(&a);
+    assert!(trial.step(&a, 0));
+    assert_eq!(trial.suggestions.len(), 1);
+    assert_eq!(before, a);
+}

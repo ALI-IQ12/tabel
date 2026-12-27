@@ -1,0 +1,10 @@
+<resources>
+  <style name="JadwaliNative" parent="@android:style/Theme.Material.NoActionBar">
+    <item name="android:windowFullscreen">false</item>
+    <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+    <item name="android:windowLightStatusBar">false</item>
+    <item name="android:statusBarColor">#564CD9</item>
+    <item name="android:navigationBarColor">#1B2142</item>
+    <item name="android:windowBackground">#564CD9</item>
+  </style>
+</resources>
