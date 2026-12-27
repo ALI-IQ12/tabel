@@ -1,0 +1,84 @@
+name: Publish verified Android build 114 on the existing 1.31.17 release
+on:
+  push:
+    branches: [jadwali-release-check-13117]
+    paths: [.github/workflows/publish-teacher-114.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'ALI-IQ12/tabel' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verified-jadwali-114
+          github-token: ${{ github.token }}
+          run-id: 52163714574
+      - name: Verify the signed binary, the two protected releases and the emulator test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/ALI-IQ12/tabel"
+          apk='Jadwali-School-v1.31.17-114.apk'
+          echo "fac27b3a5f5ab975cfc59ce55d193d4a319f551355c563a256c2ca3713f27e16  $apk" | sha256sum -c -
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if ! test -x "$tools/apksigner"; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'build-tools;35.0.0'
+          fi
+          "$tools/apksigner" verify --verbose --print-certs-pem "$apk" > verification.txt
+          test "$(grep -c 'BEGIN CERTIFICATE' verification.txt)" = 1
+          openssl x509 -in verification.txt -outform DER -out cert.der
+          echo '235e3fb10e2ec7112eff80f1ec50dcc92f6caf6c17943cb98be6cf7805e4a541  cert.der' | sha256sum -c -
+          "$tools/aapt" dump badging "$apk" > metadata
+          grep -F "package: name='iq.school.timetable' versionCode='114' versionName='1.31.17'" metadata
+          gh api "$repo/actions/runs/52164130516" | jq -e '.conclusion=="success" and .head_sha=="652a0d8dac7cb432bc0c24d0c68bde7f9f156c18"'
+          gh api "$repo/releases/488180985" | jq -e '
+            .tag_name=="v1.31.16" and (.draft|not) and (.assets|length)==2 and
+            any(.assets[]; .id==902008745 and .digest=="sha256:267279c21a1169977b0ad4ed9895d3bf086e2c3649d5dcce66bf34aaeeb2e0cd") and
+            any(.assets[]; .id==902168853 and .digest=="sha256:4aff0f4b1fbc5cd3cac846f3f456b57a78a69a7b7f4b657f33c5133e6348a53b")'
+          gh api "$repo/releases/latest" > current.json
+          jq -e '.id==499869691 and .tag_name=="v1.31.17" and (.draft|not) and (.prerelease|not) and
+            (.assets|length)==1 and .assets[0].id==953793255 and
+            .assets[0].name=="Jadwali-School-v1.31.17.apk" and .assets[0].digest=="sha256:d893778a7a6de4b0583d917644ce58ffd4fe7f39710387250d2f5fd7e5f92605"' current.json
+          jq -r '.body' current.json > notes.md
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("notes.md")
+          body=p.read_text().replace("d893778a7a6de4b0583d917644ce58ffd4fe7f39710387250d2f5fd7e5f92605","fac27b3a5f5ab975cfc59ce55d193d4a319f551355c563a256c2ca3713f27e16")
+          body=body.replace("رقم البناء ١١٣","رقم البناء ١١٤").replace("/tree/v1.31.17/native","/tree/b2a0eb86781f9e4e412a806489adaa8757733431/native")
+          body=body.replace("### الجداول والتقارير","### الجداول والتقارير\n\n- يظهر زر «حذف» في بطاقة المعلّم باللون الأحمر. يلزم تأكيد الحذف، وتبقى الحصص المثبّتة محمية.")
+          assert "رقم البناء ١١٤" in body and "fac27b3a5f5ab975cfc59ce55d193d4a319f551355c563a256c2ca3713f27e16" in body and "b2a0eb86781f9e4e412a806489adaa8757733431" in body
+          p.write_text(body)
+          PY
+      - name: Promote build 114 after verifying the new asset and keep the stable Android link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release='repos/ALI-IQ12/tabel/releases'
+          apk='Jadwali-School-v1.31.17-114.apk'
+          stable='Jadwali-School-v1.31.17.apk'
+          gh release upload v1.31.17 "$apk" --repo "$GITHUB_REPOSITORY"
+          new_id=$(gh api "$release/499869691" | jq -er --arg name "$apk" '.assets[]|select(.name==$name and .state=="uploaded" and .digest=="sha256:fac27b3a5f5ab975cfc59ce55d193d4a319f551355c563a256c2ca3713f27e16")|.id')
+          gh api -X PATCH "$release/assets/953793255" -f name='Jadwali-School-v1.31.17-build113.apk' --silent
+          if ! gh api -X PATCH "$release/assets/$new_id" -f name="$stable" --silent; then
+            gh api -X PATCH "$release/assets/953793255" -f name="$stable" --silent
+            exit 1
+          fi
+          gh api -X PATCH "$release/499869691" -f tag_name=v1.31.17 -F body=@notes.md -f make_latest=true --silent
+          gh api "$release/latest" | jq -e --arg name "$stable" '
+            .id==499869691 and .tag_name=="v1.31.17" and (.body|contains("fac27b3a5f5ab975cfc59ce55d193d4a319f551355c563a256c2ca3713f27e16")) and
+            any(.assets[]; .name==$name and .state=="uploaded" and .digest=="sha256:fac27b3a5f5ab975cfc59ce55d193d4a319f551355c563a256c2ca3713f27e16")'
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 "https://github.com/ALI-IQ12/tabel/releases/download/v1.31.17/$stable?build=114" -o verify.apk
+          cmp "$apk" verify.apk
+          # Retire only the superseded APK in this same release after the
+          # new file is live. Do not delete the release or change Git tags.
+          gh api "$release/499869691" | jq -e '
+            .tag_name=="v1.31.17" and any(.assets[];
+              .id==953793255 and .name=="Jadwali-School-v1.31.17-build113.apk" and .digest=="sha256:d893778a7a6de4b0583d917644ce58ffd4fe7f39710387250d2f5fd7e5f92605")'
+          gh api --method DELETE "$release/assets/953793255"
+          gh api "$release/latest" --jq '[.tag_name,.assets[0].browser_download_url,.assets[0].digest]'
