@@ -51,6 +51,7 @@ pub struct Native {
     pub(crate) magnify: usize,
     pub(crate) problem: String,
     pub(crate) report_undo: bool,
+    pub(crate) quick: Option<crate::quick::Quick>,
     pub(crate) targets: Vec<usize>,
     pub(crate) review_data: Option<review::Review>,
     pub(crate) old_scroll: (f32, f32),
@@ -159,14 +160,6 @@ impl Native {
     pub fn tap(&mut self, x: f32, y: f32) {
         self.release_tap((x, y), (x, y));
     }
-    #[cfg(target_os = "android")]
-    pub(crate) fn counter_at(&self, x: f32, y: f32) -> Option<String> {
-        self.hits
-            .iter()
-            .rev()
-            .find(|(r, _)| r.contains(x, y))
-            .and_then(|(_, cmd)| cmd.starts_with("counter:").then(|| cmd.clone()))
-    }
     pub(crate) fn release_tap(&mut self, start: (f32, f32), end: (f32, f32)) {
         let action = |(x, y)| {
             self.hits
@@ -188,7 +181,11 @@ impl Native {
         self.report_pages.take();
     }
     pub fn drag(&mut self, dx: f32, dy: f32) {
-        if self.editor.is_none() && self.dropdown.is_empty() && self.app.modal != "output" {
+        if self.quick.is_none()
+            && self.editor.is_none()
+            && self.dropdown.is_empty()
+            && self.app.modal != "output"
+        {
             self.y = (self.y - dy).clamp(0., self.height);
             let next_x = (self.x + dx).clamp(0., self.width);
             self.horizontal_drag |= next_x != self.x;
@@ -212,7 +209,7 @@ impl Native {
             self.event("tick", "")
         }
     }
-    fn event(&mut self, act: &str, value: &str) {
+    pub(crate) fn event(&mut self, act: &str, value: &str) {
         self.invalidate_page();
         let prev = (
             self.app.page.clone(),
@@ -349,6 +346,10 @@ impl Native {
             self.app.db.dark = self.system_dark;
         }
         self.toast.clear();
+        if self.quick.is_some() || cmd.starts_with("hold:") {
+            self.quick_action(cmd);
+            return;
+        }
         let v = cmd.split(':').collect::<Vec<_>>();
         let part = |i| v.get(i).copied().unwrap_or("");
         let k = part(1);
@@ -1049,6 +1050,9 @@ impl Native {
         }
         if !self.dropdown.is_empty() {
             self.search_menu(&mut b);
+        }
+        if let Some(menu) = self.quick {
+            self.quick_sheet(&mut b, menu);
         }
         self.hits = b.hits;
         b.px

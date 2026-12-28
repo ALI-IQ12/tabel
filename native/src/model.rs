@@ -73,6 +73,9 @@ pub struct Subject {
     /// Rules with neither scope stay in blocked for old backup compatibility.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bans: Vec<SubjectBan>,
+    /// An exception to a broader ban is always one (period, class, weekday).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exceptions: Vec<(usize, usize, usize)>,
     #[serde(default)]
     pub code: String,
     #[serde(alias = "early", deserialize_with = "morning_level")]
@@ -207,8 +210,8 @@ fn default_weights() -> [usize; 3] {
 fn normal_weight() -> usize {
     1
 }
-fn default_scale() -> usize {
-    100
+pub(crate) fn default_scale() -> usize {
+    90
 }
 fn default_shortcuts() -> Vec<usize> {
     vec![16, 7, 10, 9]
@@ -226,7 +229,7 @@ impl Default for Store {
             sample: false,
             shortcuts: default_shortcuts(),
             collapsed: false,
-            scale: 100,
+            scale: default_scale(),
             font_weight: normal_weight(),
             auto: false,
             no_stats: false,
@@ -240,10 +243,35 @@ impl Default for Store {
 pub type SubjectBan = (usize, Option<usize>, Option<usize>);
 impl Subject {
     pub fn forbidden(&self, c: usize, d: usize, p: usize) -> bool {
+        self.covered(c, d, p) && !self.exceptions.contains(&(p, c, d))
+    }
+    fn covered(&self, c: usize, d: usize, p: usize) -> bool {
         self.blocked.contains(&p)
             || self.bans.iter().any(|&(q, cl, day)| {
                 q == p && cl.is_none_or(|v| v == c) && day.is_none_or(|v| v == d)
             })
+    }
+    pub(crate) fn lift(&mut self, c: usize, d: usize, p: usize) -> bool {
+        if !self.forbidden(c, d, p) {
+            return false;
+        }
+        self.bans.retain(|&rule| rule != (p, Some(c), Some(d)));
+        if self.covered(c, d, p) {
+            self.exceptions.push((p, c, d));
+        }
+        true
+    }
+    pub(crate) fn prune_exceptions(&mut self) {
+        let old = std::mem::take(&mut self.exceptions);
+        self.exceptions = old
+            .into_iter()
+            .filter(|&(p, c, d)| self.covered(c, d, p))
+            .collect();
+    }
+    pub(crate) fn reapply(&mut self, rule: SubjectBan) {
+        let (p, c, d) = rule;
+        self.exceptions
+            .retain(|&(q, i, j)| q != p || c.is_some_and(|v| v != i) || d.is_some_and(|v| v != j));
     }
     pub fn selected(&self, ban: SubjectBan) -> bool {
         if ban.1.is_none() && ban.2.is_none() {
@@ -359,6 +387,7 @@ impl School {
                 name: n.to_string(),
                 icon: i,
                 blocked: vec![],
+                exceptions: vec![],
                 bans: vec![],
                 cap: if i < 2 { 2 } else { 1 },
                 morning: if i < 2 { 2 } else { 1 },
@@ -691,6 +720,10 @@ impl School {
                     && (1..=3).contains(&s.morning)
                     && (1..=12).contains(&s.cap)
                     && s.blocked.iter().all(|&p| p < 12)
+                    && s.exceptions.len() <= nc * 7 * 12
+                    && s.exceptions
+                        .iter()
+                        .all(|&(p, c, d)| p < 12 && c < nc && d < 7 && s.covered(c, d, p))
                     && s.bans.len() <= (nc + 1) * 8 * 12
                     && s.bans.iter().all(|&(p, c, d)| {
                         p < 12
@@ -769,6 +802,15 @@ impl School {
                 } else {
                     self.classes.remove(id);
                     for subject in &mut self.subjects {
+                        subject.exceptions.retain_mut(|(_, c, _)| {
+                            if *c == id {
+                                return false;
+                            }
+                            if *c > id {
+                                *c -= 1;
+                            }
+                            true
+                        });
                         subject.bans.retain_mut(|(_, c, _)| {
                             if let Some(i) = c {
                                 if *i == id {

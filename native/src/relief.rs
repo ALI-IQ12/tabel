@@ -16,10 +16,12 @@ impl Rule {
         match self {
             Self::Subject(s, p) => {
                 a.subjects[s].blocked.retain(|&n| n != p);
+                a.subjects[s].prune_exceptions();
                 format!("السماح بمادة {} في الحصة {}.", a.subjects[s].name, NUM[p])
             }
             Self::ScopedSubject(s, ban @ (p, c, d)) => {
                 a.subjects[s].bans.retain(|&b| b != ban);
+                a.subjects[s].prune_exceptions();
                 format!(
                     "السماح بمادة {} في الحصة {} · {} · {}.",
                     a.subjects[s].name,

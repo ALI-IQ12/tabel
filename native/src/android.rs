@@ -718,8 +718,10 @@ fn android_main(app: AndroidApp) {
                                 MotionAction::Down => {
                                     repeated = false;
                                     held = if glide.is_none() {
-                                        ui.counter_at(x, y).map(|a| {
-                                            (a, Instant::now() + Duration::from_millis(420))
+                                        ui.hold_at(x, y).map(|a| {
+                                            let delay =
+                                                if a.starts_with("hold:") { 500 } else { 420 };
+                                            (a, Instant::now() + Duration::from_millis(delay))
                                         })
                                     } else {
                                         None
@@ -729,9 +731,10 @@ fn android_main(app: AndroidApp) {
                                     last_motion = ev.event_time();
                                 }
                                 MotionAction::Move => {
-                                    if held.as_ref().is_some_and(|(a, _)| {
-                                        ui.counter_at(x, y).as_ref() != Some(a)
-                                    }) {
+                                    if held
+                                        .as_ref()
+                                        .is_some_and(|(a, _)| ui.hold_at(x, y).as_ref() != Some(a))
+                                    {
                                         held = None;
                                     }
                                     if let Some(gesture) = touch.as_mut() {
@@ -760,7 +763,21 @@ fn android_main(app: AndroidApp) {
                                     }
                                 }
                                 MotionAction::Up => {
-                                    held = None;
+                                    // A slow frame may deliver Up just before the timer runs.
+                                    if let Some((action, _)) = held.take() {
+                                        if action.starts_with("hold:")
+                                            && ev.event_time() - last_motion >= 500_000_000
+                                            && touch
+                                                .as_ref()
+                                                .and_then(|g| g.tap_origin(x, y))
+                                                .is_some()
+                                            && ui.hold_at(x, y).as_ref() == Some(&action)
+                                        {
+                                            ui.dispatch(&action);
+                                            repeated = true;
+                                            draw = true;
+                                        }
+                                    }
                                     if repeated {
                                         touch = None;
                                         repeated = false;
@@ -823,7 +840,13 @@ fn android_main(app: AndroidApp) {
                 ui.dispatch(action);
                 repeated = true;
                 draw = true;
-                *next = Instant::now() + Duration::from_millis(100);
+                if action.starts_with("hold:") {
+                    // Fire once, consume the release and never tap the new sheet.
+                    held = None;
+                    touch = None;
+                } else {
+                    *next = Instant::now() + Duration::from_millis(100);
+                }
             }
         }
         if shown && ui.advance_walk(Instant::now()) {

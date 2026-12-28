@@ -305,6 +305,88 @@ pub fn check_change(
     }
     Ok(())
 }
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MoveSuggestion {
+    pub dest: usize,
+    pub partner: Option<Lesson>,
+    pub options: usize,
+    pub before: [u64; 4],
+    pub after: [u64; 4],
+}
+
+/// Score every direct move or two-way swap with the same constraints and
+/// weighted gap, balance and spacing objective as distribution. No other
+/// lesson is touched, so the number of unplaced lessons is constant.
+pub(crate) fn best_move(a: &School, src: Lesson, weights: [usize; 3]) -> Option<MoveSuggestion> {
+    if src.lock || a.at(src.c, src.k) != Some(src) {
+        return None;
+    }
+    let mut grid = Grid::new(a);
+    let mut trial = a.clone();
+    let index = a.lessons.iter().position(|&l| l == src)?;
+    let mut pos = [None; 112];
+    let mut occupied = vec![[0u16; 112]; a.teachers.len()];
+    for (i, &l) in a.lessons.iter().enumerate() {
+        if i != index {
+            grid.put(l);
+            occupied[l.t][l.k] += 1;
+            if l.c == src.c {
+                pos[l.k] = Some(i);
+            }
+        }
+    }
+    let mut best = None;
+    let mut options = 0;
+    for &d in &a.days {
+        for p in 0..a.period_limit(src.c, d) {
+            let dest = 16 * d + p;
+            if dest == src.k {
+                continue;
+            }
+            let partner = pos[dest].map(|i| a.lessons[i]);
+            if let Some(l) = partner {
+                if l.lock || l.s == src.s || occupied[l.t][dest] > 1 {
+                    continue;
+                }
+                grid.pop(l);
+            }
+            let next = Lesson { k: dest, ..src };
+            let valid = grid.check(next, true).is_ok()
+                && partner.is_none_or(|l| {
+                    grid.put(next);
+                    let ok = grid.check(Lesson { k: src.k, ..l }, true).is_ok();
+                    grid.pop(next);
+                    ok
+                });
+            if let Some(l) = partner {
+                grid.put(l);
+            }
+            if !valid {
+                continue;
+            }
+            trial.lessons[index].k = dest;
+            if let Some(j) = pos[dest] {
+                trial.lessons[j].k = src.k;
+            }
+            let (score, after, _, _) = evaluate(&trial, a, 2, weights);
+            options += 1;
+            if best.as_ref().is_none_or(|&(rank, _, _, _)| score < rank) {
+                best = Some((score, dest, partner, after));
+            }
+            if let Some(j) = pos[dest] {
+                trial.lessons[j].k = dest;
+            }
+        }
+    }
+    best.map(|(_, dest, partner, after)| MoveSuggestion {
+        dest,
+        partner,
+        options,
+        before: indicators(a),
+        after,
+    })
+}
+
 /// Close early and internal holes within a class without changing the
 /// teacher, subject, day or any lock. Each change strictly shortens the
 /// occupied prefix. Keep unavoidable holes if constraints prevent a move.
@@ -470,38 +552,14 @@ pub fn preflight(a: &School) -> Vec<String> {
             }
         }
     }
-    let mut required = vec![0; a.teachers.len()];
-    for (c, cl) in a.classes.iter().enumerate() {
-        for (s, &n) in cl.goals.iter().enumerate() {
-            if n > 0 {
-                if let [t] = a.qualifies(c, s).as_slice() {
-                    required[*t] += n
-                }
-            }
-        }
-    }
-    for (t, teacher) in a.teachers.iter().enumerate() {
-        let need = required[t];
-        let have = a
-            .days
-            .iter()
-            .map(|&d| {
-                (0..a.periods)
-                    .filter(|p| !teacher.off.contains(&(d * 16 + p)))
-                    .count()
-                    .min(if teacher.max == 0 { 12 } else { teacher.max })
-            })
-            .sum::<usize>()
-            .min(if teacher.load == 0 { 84 } else { teacher.load });
-        if need > have {
-            out.push(format!(
-                "{} مكلّف وحده بـ {need} حصة، وسعته {have} حصة.",
-                teacher.name
-            ))
+    let slots = crate::capacity::availability(a);
+    for (teacher, window) in a.teachers.iter().zip(&slots) {
+        if let Some(message) = window.shortage(teacher) {
+            out.push(message);
         }
     }
     if out.is_empty() {
-        out.extend(crate::capacity::inspect(a))
+        out.extend(crate::capacity::inspect_with(a, &slots))
     }
     out
 }

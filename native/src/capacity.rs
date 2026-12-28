@@ -1,5 +1,5 @@
 //! Necessary bounds only. A full matching is not a proof of schedule feasibility.
-use crate::model::{School, DAYS, NUM};
+use crate::model::{School, Teacher, DAYS, NUM};
 use std::collections::VecDeque;
 #[derive(Clone, Copy)]
 struct Edge {
@@ -68,42 +68,101 @@ impl Flow {
         }
     }
 }
+// Upper bounds on usable slots, not the length of the school's longest day.
+// Keep a separate mask for assignments that have no alternative teacher.
+#[derive(Default, Clone)]
+pub(crate) struct Availability {
+    all: [u16; 7],
+    sole: [u16; 7],
+    required: usize,
+}
+fn usable(teacher: &Teacher, mask: u16) -> usize {
+    // Earliest-first fits the maximum number in each uninterrupted run.
+    let (mut n, mut run) = (0, 0);
+    for p in 0..12 {
+        if mask & (1 << p) == 0 || (teacher.chain > 0 && run == teacher.chain) {
+            run = 0;
+        } else {
+            n += 1;
+            run += 1;
+        }
+    }
+    if teacher.max > 0 {
+        n.min(teacher.max)
+    } else {
+        n
+    }
+}
+impl Availability {
+    fn limit(&self, teacher: &Teacher, slots: &[u16; 7]) -> usize {
+        let n = slots.iter().map(|&m| usable(teacher, m)).sum::<usize>();
+        if teacher.load > 0 {
+            n.min(teacher.load)
+        } else {
+            n
+        }
+    }
+    pub(crate) fn shortage(&self, teacher: &Teacher) -> Option<String> {
+        let need = self.required;
+        let have = self.limit(teacher, &self.sole);
+        (have < need).then(|| format!(
+            "المعلّم {} مكلّف وحده بـ {need} حصة، والمتاح {have} فقط. العجز {}. راجع الإتاحة وحدّ التتابع والنصاب.",
+            teacher.name,
+            match need - have {
+                1 => "حصة واحدة".to_owned(),
+                2 => "حصتان".to_owned(),
+                n => format!("{n} حصص"),
+            }
+        ))
+    }
+}
+pub(crate) fn availability(a: &School) -> Vec<Availability> {
+    let mut result = vec![Availability::default(); a.teachers.len()];
+    for (c, class) in a.classes.iter().enumerate() {
+        for (s, &goal) in class.goals.iter().enumerate().filter(|(_, n)| **n > 0) {
+            let eligible = a.qualifies(c, s);
+            for &t in &eligible {
+                let slots = &mut result[t];
+                if eligible.len() == 1 {
+                    slots.required += goal;
+                }
+                for &d in &a.days {
+                    if a.cap(c, d) == 0 {
+                        continue;
+                    }
+                    for p in 0..a.period_limit(c, d) {
+                        let bit = 1 << p;
+                        if slots.all[d] & bit != 0
+                            && (eligible.len() > 1 || slots.sole[d] & bit != 0)
+                        {
+                            continue;
+                        }
+                        if !a.subjects[s].forbidden(c, d, p)
+                            && a.teachers[t].available(c, s, d * 16 + p)
+                        {
+                            slots.all[d] |= bit;
+                            if eligible.len() == 1 {
+                                slots.sole[d] |= bit;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    result
+}
 pub fn inspect(a: &School) -> Vec<String> {
+    inspect_with(a, &availability(a))
+}
+pub(crate) fn inspect_with(a: &School, slots: &[Availability]) -> Vec<String> {
     let mut out = vec![];
     let mut required = vec![];
     let mut whole = Flow::new(2 + a.teachers.len() + a.subjects.len() * a.classes.len());
     let mut weekly_ok = true;
     let mut edges = 0;
     for (t, teacher) in a.teachers.iter().enumerate() {
-        let mut capacity = 0;
-        for &d in &a.days {
-            let mut run = 0;
-            let mut n = 0;
-            for p in 0..a.periods {
-                if teacher.off.contains(&(d * 16 + p))
-                    || (teacher.chain > 0 && run == teacher.chain)
-                {
-                    run = 0
-                } else {
-                    run += 1;
-                    n += 1
-                }
-            }
-            capacity += if teacher.max == 0 {
-                n
-            } else {
-                n.min(teacher.max)
-            };
-        }
-        whole.edge(
-            t + 2,
-            1,
-            if teacher.load > 0 {
-                capacity.min(teacher.load)
-            } else {
-                capacity
-            },
-        );
+        whole.edge(t + 2, 1, slots[t].limit(teacher, &slots[t].all));
     }
     for (c, cl) in a.classes.iter().enumerate() {
         let need = cl.goals.iter().sum::<usize>();
@@ -203,4 +262,46 @@ pub fn inspect(a: &School) -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn school_max_does_not_create_seventh_period_on_short_days() {
+        let mut a = School::demo();
+        a.lessons.clear();
+        a.classes[5].goals[1] += 1;
+        a.teachers.truncate(1);
+        for c in &mut a.classes {
+            c.goals.fill(0);
+        }
+        for c in 0..5 {
+            a.classes[c].goals[0] = 4;
+        }
+        a.classes[5].explicit_limits = true;
+        let t = &mut a.teachers[0];
+        t.classes.clear();
+        t.load = 20;
+        t.max = 6;
+        t.chain = 4;
+        t.off = vec![0, 1, 2, 3, 4, 5, 6, 32, 33, 64, 65];
+        let q = &availability(&a)[0];
+        assert_eq!(
+            a.days
+                .iter()
+                .map(|&d| usable(&a.teachers[0], q.all[d]))
+                .collect::<Vec<_>>(),
+            [0, 5, 4, 5, 4]
+        );
+        assert!(q.shortage(&a.teachers[0]).unwrap().contains("حصتان"));
+        a.teachers[0].chain = 6;
+        assert!(availability(&a)[0].shortage(&a.teachers[0]).is_none());
+        a.teachers[0].off.clear();
+        assert_eq!(availability(&a)[0].all[0], 63);
+        a.classes[5].goals[0] = 1;
+        assert_eq!(availability(&a)[0].all[0], 127);
+        a.teachers[0].scoped.push((6, Some(5), Some(0)));
+        assert_eq!(availability(&a)[0].all[0], 63);
+    }
 }

@@ -15,6 +15,7 @@ pub mod model;
 mod native;
 pub mod office;
 mod pages;
+mod quick;
 mod relief;
 pub mod render;
 pub mod reports;
@@ -1125,16 +1126,21 @@ impl App {
                 }
                 let s = a.subjects.get_mut(x).ok_or("اختر المادة")?;
                 if rule.1.is_some() || rule.2.is_some() {
-                    if s.selected(rule) {
+                    if matches!(rule,(p,Some(c),Some(d)) if s.exceptions.contains(&(p,c,d))) {
+                        s.reapply(rule);
+                    } else if s.selected(rule) {
                         s.bans.retain(|&r| r != rule);
                     } else {
+                        s.reapply(rule);
                         s.bans.push(rule)
                     }
                 } else if s.blocked.contains(&y) {
                     s.blocked.retain(|p| *p != y)
                 } else {
+                    s.reapply(rule);
                     s.blocked.push(y)
                 }
+                s.prune_exceptions();
                 "حُفظت الفترات الممنوعة"
             }
             "shortcut" => {
@@ -1193,7 +1199,7 @@ impl App {
                     "weight" => self.db.font_weight = v.min(4),
                     "motion" => self.db.still = !self.db.still,
                     "stats" => self.db.no_stats = !self.db.no_stats,
-                    _ => self.db.scale = 100,
+                    _ => self.db.scale = default_scale(),
                 }
                 self.save = true;
                 return Ok(());
@@ -1719,7 +1725,7 @@ impl App {
                 {
                     return Err("اسم المادة مطلوب ويجب ألا يتكرر.".into());
                 }
-                let s = Subject {
+                let mut s = Subject {
                     tint: theme::SUBJECTS
                         .get(n(f, "tint"))
                         .map(|v| v.1)
@@ -1729,9 +1735,27 @@ impl App {
                     icon: n(f, "icon"),
                     morning: 1 + n(f, "morning").min(2),
                     code: field(f, "code").to_string(),
+                    exceptions: a
+                        .subjects
+                        .get(i)
+                        .map(|s| s.exceptions.clone())
+                        .unwrap_or_default(),
                     bans: f.keys().filter_map(|k| parse_ban(k)).collect(),
                     blocked: filter_ids(f, "p", 12),
                 };
+                if let Some(prev) = a.subjects.get(i) {
+                    let rules = s
+                        .bans
+                        .iter()
+                        .copied()
+                        .chain(s.blocked.iter().map(|&p| (p, None, None)))
+                        .filter(|&rule| !prev.selected(rule))
+                        .collect::<Vec<_>>();
+                    for rule in rules {
+                        s.reapply(rule);
+                    }
+                    s.prune_exceptions();
+                }
                 if i == a.subjects.len() {
                     a.subjects.push(s);
                     for cl in &mut a.classes {
@@ -1943,6 +1967,7 @@ impl App {
                 if n(f, "kind") == 0 {
                     let s = a.subjects.get_mut(n(f, "s")).ok_or("أضف مادة أولاً")?;
                     if !s.blocked.contains(&n(f, "p")) {
+                        s.reapply((n(f, "p"), None, None));
                         s.blocked.push(n(f, "p"))
                     }
                 } else if n(f, "kind") == 1 {
@@ -4092,23 +4117,31 @@ mod engine_tests {
         press(&mut ui, &mut fonts, "close");
         assert_eq!(ui.app.a().lessons.len(), 171);
     }
-    // Both classes fit the weekly quotas, but only one teacher can
-    // teach them and both need the same period. Preflight cannot settle
-    // this fixture, so pause/resume and deadline tests enter real search.
+    #[test]
+    fn single_usable_period_for_two_classes_is_a_preflight_block() {
+        let mut a = unresolved_slot_competition();
+        a.classes[1].goals[1] = 0;
+        assert!(preflight(&a).iter().any(|m| m.contains("العجز حصة واحدة")));
+    }
+    // Three viable slots for three lessons. Only subject zero needs the
+    // same teacher twice in slot zero, beyond the aggregate capacity bound.
     fn unresolved_slot_competition() -> School {
         let mut a = School::sample();
         a.classes.truncate(2);
-        a.periods = 2;
+        a.periods = 3;
         a.days = vec![0];
         a.times.clear();
         for c in &mut a.classes {
             c.goals.fill(0);
             c.goals[0] = 1;
-            c.limits = [2; 7];
+            c.limits = [3; 7];
         }
         a.teachers.truncate(1);
         a.teachers[0].classes = vec![0, 1];
-        a.subjects[0].blocked = vec![1];
+        a.subjects[0].blocked = vec![1, 2];
+        a.classes[1].goals[1] = 1;
+        a.teachers[0].subjects.push(1);
+        a.subjects[1].blocked = vec![0];
         a.lessons = vec![Lesson {
             c: 0,
             s: 0,

@@ -1131,8 +1131,14 @@ impl Native {
         let w = (b.w - 40.) / 2.;
         for p in 0..self.app.a().periods {
             let key = ban_key(p, n(&self.form, "banclass"), n(&self.form, "banday"));
-            let inherited =
-                inherited_ban(&self.form, |c, d| self.form.contains_key(&ban_key(p, c, d)));
+            let index = parts(&self.app.modal).2;
+            let except = matches!(ban_scope(&self.form,p), (_,Some(c),Some(d)) if
+                self.app.a().subjects.get(index).is_some_and(|s| s.exceptions.contains(&(p,c,d))));
+            let inherited = if except {
+                None
+            } else {
+                inherited_ban(&self.form, |c, d| self.form.contains_key(&ban_key(p, c, d)))
+            };
             b.btn(
                 R(16. + (1 - p % 2) as f32 * (w + 8.), *y, w, 40.),
                 &period_label(p, inherited),

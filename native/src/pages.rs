@@ -1818,9 +1818,14 @@ impl Native {
                             width,
                             39.,
                         );
-                        let inherited = inherited_ban(&self.form, |c, d| {
-                            s.selected((p, c.checked_sub(1), d.checked_sub(1)))
-                        });
+                        let except = matches!(ban_scope(&self.form,p), (_,Some(c),Some(d)) if s.exceptions.contains(&(p,c,d)));
+                        let inherited = if except {
+                            None
+                        } else {
+                            inherited_ban(&self.form, |c, d| {
+                                s.selected((p, c.checked_sub(1), d.checked_sub(1)))
+                            })
+                        };
                         b.btn(
                             r,
                             &period_label(p, inherited),

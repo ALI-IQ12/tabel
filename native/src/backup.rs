@@ -188,6 +188,7 @@ fn legacy(db: &V) -> Result<Store, String> {
             } else {
                 num(r, "max_daily_lessons").max(1)
             },
+            exceptions: vec![],
             bans: vec![],
             blocked: rows("subject_blocked_slots")
                 .into_iter()

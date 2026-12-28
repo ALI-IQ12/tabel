@@ -216,6 +216,7 @@ fn every_engine_enforces_subject_and_teacher_bans_and_pinned_time() {
         cap: 1,
         morning: 1,
         code: String::new(),
+        exceptions: vec![],
         bans: vec![(1, Some(0), Some(1))],
         blocked: vec![0],
     });
