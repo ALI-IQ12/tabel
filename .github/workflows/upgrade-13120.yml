@@ -1,4 +1,4 @@
-name: Check Jadwali Android upgrade from the previous stable APK
+name: Verify public Jadwali APK and upgrade from 1.31.19
 on:
   push:
     branches: [jadwali-verify-13120]
@@ -9,30 +9,36 @@ jobs:
     if: github.repository == 'ALI-IQ12/tabel'
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [33, 35]
+    env:
+      API_LEVEL: ${{ matrix.api }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
       - name: Verify both release files
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          gh release download v1.31.18 --repo "$GITHUB_REPOSITORY" -p Jadwali-School-v1.31.18.apk
-          echo 'ddb9f8b7972dde9b8c637375e3643afac224b3c20df25006f3d25cad682f227f  Jadwali-School-v1.31.18.apk' | sha256sum -c
+          curl -fsSL --retry 2 --max-time 120 "https://raw.githubusercontent.com/ALI-IQ12/tabel/833d701f812fd8c4688f50bf19b2e5bf6ed979f3/Jadwali-School-v1.31.19.apk" -o Jadwali-School-v1.31.19.apk
+          echo 'd7e9225c4214aced9520c64c186814737a794de9e539bfa88f3fc64dc7b0a657  Jadwali-School-v1.31.19.apk' | sha256sum -c
+          curl -fsSL --retry 2 --max-time 120 "https://github.com/ALI-IQ12/tabel/releases/download/v1.31.20/Jadwali-School-v1.31.20.apk" -o released.apk
+          cmp released.apk Jadwali-School-v1.31.20.apk
           echo 'fa42f0cf14b80b70283c36e3ec5da9e0e6fa528b2196024365f84e8354dde4ab  Jadwali-School-v1.31.20.apk' | sha256sum -c
-      - name: Install the previous version and update without uninstalling
+      - name: Prepare Android emulator
         run: |
           set -eu
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           if [ ! -w /dev/kvm ]; then sudo setfacl -m u:"$USER":rw /dev/kvm; fi
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "platform-tools" "system-images;android-30;default;x86_64" >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "platform-tools" "system-images;android-${API_LEVEL};google_apis;x86_64" >/dev/null
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avd120"
           mkdir -p "$ANDROID_AVD_HOME/jadwali120.avd"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           echo "path=$ANDROID_AVD_HOME/jadwali120.avd" > "$ANDROID_AVD_HOME/jadwali120.ini"
-          echo 'target=android-30' >> "$ANDROID_AVD_HOME/jadwali120.ini"
-          cat > "$ANDROID_AVD_HOME/jadwali120.avd/config.ini" <<'INI'
+          echo "target=android-${API_LEVEL}" >> "$ANDROID_AVD_HOME/jadwali120.ini"
+          cat > "$ANDROID_AVD_HOME/jadwali120.avd/config.ini" <<INI
           AvdId=jadwali120
           avd.ini.displayname=jadwali120
           abi.type=x86_64
@@ -44,11 +50,11 @@ jobs:
           hw.lcd.density=300
           hw.mainKeys=no
           hw.keyboard=yes
-          image.sysdir.1=system-images/android-30/default/x86_64/
+          image.sysdir.1=system-images/android-${API_LEVEL}/google_apis/x86_64/
           disk.dataPartition.size=4294967296
-          tag.id=default
-          tag.display=Default
-          target=android-30
+          tag.id=google_apis
+          tag.display=Google APIs
+          target=android-${API_LEVEL}
           vm.heapSize=384
           INI
           "$ANDROID_HOME/emulator/emulator" -list-avds
@@ -70,7 +76,13 @@ jobs:
           adb shell cmd connectivity airplane-mode enable
           test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
           package=iq.school.timetable
-          for version in 18 20; do
+          adb shell getprop ro.build.version.release
+          echo "Clean installation of release"
+          timeout 100 adb install --no-streaming released.apk
+          adb shell pm path "$package"
+          adb uninstall "$package"
+          echo "Installing 1.31.19, then updating in place to 1.31.20"
+          for version in 19 20; do
             apk="Jadwali-School-v1.31.$version.apk"
             timeout 100 adb install -r --no-streaming "$apk"
             adb shell dumpsys package "$package" > "$RUNNER_TEMP/pkg"
