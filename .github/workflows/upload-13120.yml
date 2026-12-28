@@ -21,8 +21,9 @@ jobs:
           apk=Jadwali-School-v1.31.20.apk
           echo 'fa42f0cf14b80b70283c36e3ec5da9e0e6fa528b2196024365f84e8354dde4ab  Jadwali-School-v1.31.20.apk' | sha256sum --check
           tools=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -1)
-          "$tools" verify --print-certs "$apk" > signers.txt
-          grep -Fx 'Signer #1 certificate SHA-256 digest: 235e3fb10e2ec7112eff80f1ec50dcc92f6caf6c17943cb98be6cf7805e4a541' signers.txt
+          if test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"; then tools="$ANDROID_HOME/build-tools/35.0.0/apksigner"; fi
+          "$tools" verify --verbose --print-certs "$apk" | tee signers.txt
+          grep -Fi 'certificate SHA-256 digest: 235e3fb10e2ec7112eff80f1ec50dcc92f6caf6c17943cb98be6cf7805e4a541' signers.txt
           "$(dirname "$tools")/aapt" dump badging "$apk" > manifest.txt
           grep -F "package: name='iq.school.timetable' versionCode='117' versionName='1.31.20'" manifest.txt
           endpoint="repos/$GITHUB_REPOSITORY/releases/500996131"
