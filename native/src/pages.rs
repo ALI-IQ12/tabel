@@ -84,6 +84,55 @@ pub(crate) fn counter(b: &mut Board, r: R, key: &str, value: usize, max: usize) 
         }
     }
 }
+fn stage_tabs(b: &mut Board, y: &mut f32, db: &Store) {
+    let bar = R(14., *y, b.w - 28., 56.);
+    b.fill(bar, 18., b.edge);
+    b.fill(bar.pad(1.), 17., b.surface);
+    let selected = db.stage();
+    let step = (bar.2 - 10.) / 4.;
+    for (i, &stage) in stages::STAGES.iter().enumerate() {
+        let r = R(
+            bar.0 + bar.2 - 5. - (i + 1) as f32 * step,
+            *y + 5.,
+            step,
+            46.,
+        );
+        let on = stage == selected;
+        if on {
+            b.fill(r, 13., b.main);
+        } else if i > 0 && stages::STAGES[i - 1] != selected {
+            b.fill(R(r.0 + step, *y + 18., 1., 20.), 0., b.edge);
+        }
+        b.mid(
+            r.pad(3.),
+            stage.label(),
+            14.,
+            if on { WHITE } else { b.ink },
+            on,
+        );
+        b.hit(r, format!("stage:{i}"));
+    }
+    *y += 68.;
+}
+fn stage_classes(b: &mut Board, y: &mut f32, db: &Store) {
+    let total = db.grade_rows().len();
+    let sub = match total {
+        0 => "لم تُضَف صفوف بعد".into(),
+        1 => "صف دراسي واحد".into(),
+        2 => "صفّان دراسيان".into(),
+        3..=10 => ar(format!("{total} صفوف دراسية")),
+        _ => ar(format!("{total} صفًا دراسيًا")),
+    };
+    b.row(
+        R(14., *y, b.w - 28., 79.),
+        GLYPHS[4],
+        3,
+        NAV[4].1,
+        &sub,
+        "nav:classes",
+    );
+    *y += 89.;
+}
 pub(crate) fn history_buttons(b: &mut Board, y: &mut f32, app: &App) {
     if app.history.is_empty() && app.redo.is_empty() {
         return;
@@ -920,11 +969,19 @@ impl Native {
             self.home_sections(b, &mut y);
             return (y, wide);
         }
+        let chip_width = if pg == "classes" {
+            let chip = R(16., y + 4., 93., 30.);
+            b.fill(chip, 11., mix(b.surface, b.accent, 12));
+            b.mid(chip.pad(3.), app.db.stage().label(), 13., b.accent, true);
+            103.
+        } else {
+            0.
+        };
         b.rt(
             R(
-                15.,
+                15. + chip_width,
                 if pg == "settings" { y - 12. } else { y },
-                w - 30.,
+                w - 30. - chip_width,
                 38.,
             ),
             nav(pg).1,
@@ -935,6 +992,7 @@ impl Native {
         y += 56.;
         match pg {
             "setup" => {
+                stage_tabs(b, &mut y, &app.db);
                 history_buttons(b, &mut y, app);
                 for (t, ids) in [
                     ("البيانات الأساسية", &[15, 4, 3, 5, 8, 18, 7, 16][..]),
@@ -944,7 +1002,11 @@ impl Native {
                     label(b, &mut y, t);
                     y += 10.;
                     for &i in ids {
-                        link(b, &mut y, i, a)
+                        if i == 4 {
+                            stage_classes(b, &mut y, &app.db)
+                        } else {
+                            link(b, &mut y, i, a)
+                        }
                     }
                     y += 8.;
                 }
@@ -1524,14 +1586,43 @@ impl Native {
         let w = b.w;
         let k = self.app.page.as_str();
         if k == "classes" {
-            let groups = a.grade_groups();
-            b.rt(
-                R(165., *y, w - 182., 46.),
-                &ar(format!("{} صفوف · {} شعبة", groups.len(), a.classes.len())),
-                14.,
-                b.ink,
-                true,
-            );
+            let groups = self.app.db.grade_rows();
+            if groups.is_empty() {
+                b.card(R(14., *y, w - 28., 246.));
+                let ico = R(w / 2. - 31., *y + 25., 62., 62.);
+                b.fill(ico, 20., mix(b.surface, b.accent, 11));
+                b.icon(ico, GLYPHS[4], 31., b.accent);
+                b.mid(
+                    R(26., *y + 95., w - 52., 32.),
+                    "لا توجد صفوف بعد",
+                    18.,
+                    b.ink,
+                    true,
+                );
+                b.mid(
+                    R(26., *y + 128., w - 52., 30.),
+                    "أضف صفًا، ثم حدّد أسماء الشُّعَب.",
+                    14.,
+                    b.muted,
+                    false,
+                );
+                b.btn(
+                    R(w / 2. - 80., *y + 174., 160., 46.),
+                    "+ إضافة صف",
+                    "open:gradeform:new",
+                    true,
+                );
+                *y += 256.;
+                return;
+            }
+            let sections = groups.iter().map(|g| g.members.len()).sum::<usize>();
+            let summary = match (groups.len(), sections) {
+                (n, 0) => format!("{n} صفوف دراسية"),
+                (1, n) => format!("صف واحد · {n} شعبة"),
+                (2, n) => format!("صفّان · {n} شعبة"),
+                (n, m) => format!("{n} صفوف · {m} شعبة"),
+            };
+            b.rt(R(165., *y, w - 182., 46.), &ar(summary), 14., b.ink, true);
             b.btn(
                 R(14., *y, 138., 46.),
                 "+ إضافة صف",
@@ -1551,11 +1642,32 @@ impl Native {
                 false,
             );
             *y += 58.;
-            for (grade, ids) in groups {
-                let id = ids[0];
-                if !query.is_empty() && !ids.iter().any(|&i| a.classes[i].name.contains(query)) {
+            let query = review::normalize(query);
+            let before = *y;
+            for row in groups {
+                let grade = row.title;
+                let ids = row.members;
+                if !query.is_empty()
+                    && !review::normalize(grade).contains(&query)
+                    && !ids
+                        .iter()
+                        .any(|&i| review::normalize(&a.classes[i].name).contains(&query))
+                {
                     continue;
                 }
+                if let Some(index) = row.template {
+                    b.row(
+                        R(14., *y, w - 28., 79.),
+                        GLYPHS[4],
+                        3,
+                        grade,
+                        "إضافة شعبة",
+                        format!("template:{index}"),
+                    );
+                    *y += 88.;
+                    continue;
+                }
+                let id = ids[0];
                 let open = self.form.contains_key(&format!("group{id}")) || !query.is_empty();
                 let stage = &a.classes[id].stage;
                 let total = ids
@@ -1604,6 +1716,9 @@ impl Native {
                     );
                     *y += 60.;
                 }
+            }
+            if *y == before {
+                note(b, y, "لم يُعثر على صف أو شعبة بهذا الاسم.");
             }
             return;
         }

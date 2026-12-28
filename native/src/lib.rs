@@ -21,6 +21,7 @@ pub mod render;
 pub mod reports;
 mod review;
 pub mod solver;
+mod stages;
 pub mod storage;
 mod strategy;
 mod theme;
@@ -1119,6 +1120,16 @@ impl App {
                 self.trail.truncate(len);
                 return Ok(());
             }
+            "stage" => {
+                let stage = par(1)
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|id| stages::STAGES.get(id))
+                    .ok_or("اختر المرحلة")?;
+                self.db.selected_stage = Some(*stage);
+                self.save = true;
+                return Ok(());
+            }
             "collapse" => {
                 self.db.collapsed = !self.db.collapsed;
                 self.save = true;
@@ -1610,7 +1621,7 @@ impl App {
                     if a.classes.iter().enumerate().any(|(idx, c)| {
                         !ids.contains(&idx)
                             && c.stage == stage
-                            && reports::grade(&c.name).0 == grade
+                            && stages::Stage::of(c).same_grade(reports::grade(&c.name).0, grade)
                     }) {
                         return Err("هذا الصف موجود. استخدم إضافة شعبة.".into());
                     }
@@ -1722,6 +1733,7 @@ impl App {
                     cl.explicit_limits = true;
                 }
                 if creating
+                    && stages::Stage::of(cl) == stages::Stage::Primary
                     && cl.sixth_grade()
                     && (!is_legacy || cl.limits[0] == 6 && !f.contains_key("touched_d0"))
                 {
@@ -2772,6 +2784,116 @@ mod engine_tests {
             "Missing touch target {action} on {} {}",
             ui.app.page, ui.app.modal
         )
+    }
+
+    #[test]
+    fn stage_tabs_create_only_real_sections_and_keep_other_stages() {
+        let mut ui = Native::new("");
+        let mut f = render::Fonts::default();
+        ui.dispatch("nav:setup");
+        assert_eq!(ui.app.db.grade_rows().len(), 6);
+        for (stage, count) in [
+            ("stage:2", 0),
+            ("stage:3", 0),
+            ("stage:0", 6),
+            ("stage:1", 3),
+        ] {
+            press(&mut ui, &mut f, stage);
+            assert!(ui.dirty());
+            ui = Native::new(&ui.snapshot());
+            assert!(!ui.load_failed);
+            assert_eq!(ui.app.db.grade_rows().len(), count);
+            assert_eq!(ui.app.a(), &School::empty());
+            ui.dispatch("nav:setup");
+        }
+        press(&mut ui, &mut f, "nav:classes");
+        assert_eq!(
+            ui.app
+                .db
+                .grade_rows()
+                .iter()
+                .map(|g| g.title)
+                .collect::<Vec<_>>(),
+            ["الأول متوسط", "الثاني متوسط", "الثالث متوسط"]
+        );
+        press(&mut ui, &mut f, "template:1");
+        assert_eq!(field(&ui.form, "stage"), "المتوسطة");
+        assert_eq!(field(&ui.form, "name"), "الثاني متوسط");
+        press(&mut ui, &mut f, "submit");
+        assert_eq!(ui.app.a().classes.len(), 1);
+        assert_eq!(ui.app.a().classes[0].name, "الثاني متوسط / أ");
+        assert_eq!(ui.app.a().capacity(), 30);
+        press(&mut ui, &mut f, "flip:group0");
+        press(&mut ui, &mut f, "open:newsection:0");
+        ui.dispatch("set:division0:ب");
+        press(&mut ui, &mut f, "submit");
+        assert_eq!(ui.app.db.grade_rows()[1].members, vec![0, 1]);
+        press(&mut ui, &mut f, "open:gradeform:new");
+        ui.dispatch("set:name:الثاني");
+        press(&mut ui, &mut f, "submit");
+        assert_eq!(ui.app.a().classes.len(), 2);
+        assert_eq!(ui.app.modal, "gradeform:new");
+        ui.dispatch("close");
+        for (cmd, stage) in [("stage:2", "الإعدادية"), ("stage:3", "الثانوية")] {
+            ui.dispatch("nav:setup");
+            press(&mut ui, &mut f, cmd);
+            press(&mut ui, &mut f, "nav:classes");
+            assert!(ui.app.db.grade_rows().is_empty());
+            press(&mut ui, &mut f, "open:gradeform:new");
+            assert_eq!(field(&ui.form, "stage"), stage);
+            ui.dispatch("set:name:السادس العلمي");
+            ui.dispatch("set:division0:ج");
+            press(&mut ui, &mut f, "submit");
+            assert_eq!(ui.app.db.grade_rows().len(), 1);
+            assert_eq!(ui.app.a().classes.last().unwrap().limits[0], 6);
+        }
+        ui.dispatch("nav:setup");
+        press(&mut ui, &mut f, "stage:0");
+        press(&mut ui, &mut f, "nav:classes");
+        press(&mut ui, &mut f, "template:5");
+        press(&mut ui, &mut f, "submit");
+        assert_eq!(ui.app.a().classes.len(), 5);
+        assert_eq!(ui.app.a().capacity(), 151);
+        assert_eq!(ui.app.db.grade_rows()[5].members, vec![4]);
+        ui.dispatch("nav:setup");
+        press(&mut ui, &mut f, "stage:1");
+        let reopened = Native::new(&ui.snapshot());
+        assert_eq!(reopened.app.db.grade_rows()[1].members, vec![0, 1]);
+        assert_eq!(reopened.app.a(), ui.app.a());
+    }
+
+    #[test]
+    fn pre_2_backups_preserve_scheduled_lessons_and_archive_on_stage_change() {
+        let mut ui = Native::with_test_school();
+        let school = ui.app.a().clone();
+        ui.app.db.versions.push(
+            Version {
+                title: "النسخة".into(),
+                date: "2026-09-01".into(),
+                school: school.clone(),
+            }
+            .into(),
+        );
+        let raw = ui.snapshot();
+        assert!(!raw.contains("selected_stage"));
+        let mut ui = Native::new(&raw);
+        assert_eq!(ui.app.db.grade_rows().len(), 6);
+        assert!(ui.app.db.grade_rows().iter().all(|g| g.template.is_none()));
+        ui.dispatch("nav:setup");
+        for cmd in ["stage:1", "stage:2", "stage:3", "stage:0"] {
+            ui.dispatch(cmd);
+            let check = backup::load(&ui.snapshot()).unwrap();
+            assert_eq!(check.school, school);
+            assert_eq!(check.versions.len(), 1);
+            assert_eq!(check.versions[0].school, school);
+        }
+        let mut old = Store::default();
+        old.school = school;
+        for cl in &mut old.school.classes {
+            cl.stage = "المرحلة المتوسطة".into();
+        }
+        assert_eq!(old.stage(), stages::Stage::Middle);
+        assert!(old.grade_rows().iter().any(|g| g.members == [0]));
     }
 
     fn visible_tap(ui: &mut Native, fonts: &mut render::Fonts, action: &str) {

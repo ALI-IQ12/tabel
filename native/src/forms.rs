@@ -223,7 +223,7 @@ impl Native {
                         }
                     }
                 } else {
-                    put(f, "stage", "الابتدائية");
+                    put(f, "stage", app.db.stage().label());
                     put(f, "division0", "أ");
                 }
             }
@@ -409,6 +409,7 @@ impl Native {
         let heading = match k {
             "school" => "المدرسة وأوقات الدوام",
             "times" => "توقيت الحصص",
+            "gradeform" if f.contains_key("template") => "إضافة شعبة",
             "newsection" => "إضافة شعبة",
             "gradeform" if i == usize::MAX => "إضافة صف",
             "gradeform" => "تعديل الصف والشعبة",
@@ -693,10 +694,14 @@ impl Native {
                     button(b, y, "استعادة الألوان", "resetlook", false)
                 }
                 "gradeform" | "newsection" => {
-                    if k == "newsection" {
+                    if k == "newsection" || f.contains_key("template") {
                         label(b, y, &format!("الصف · {}", field(f, "name")));
                     } else {
-                        input(b, y, f, "stage", "المرحلة");
+                        if i == usize::MAX {
+                            label(b, y, &format!("المرحلة · {}", field(f, "stage")));
+                        } else {
+                            input(b, y, f, "stage", "المرحلة");
+                        }
                         input(b, y, f, "name", "اسم الصف");
                     }
                     let count = if k == "newsection" {

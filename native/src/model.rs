@@ -135,6 +135,8 @@ pub struct Version {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Store {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_stage: Option<crate::stages::Stage>,
     #[serde(default)]
     pub report: crate::reports::Options,
     pub format: String,
@@ -220,6 +222,7 @@ impl Default for Store {
     fn default() -> Self {
         Self {
             format: "jadwali_rust_1".into(),
+            selected_stage: None,
             report: Default::default(),
             school: School::empty(),
             versions: vec![],

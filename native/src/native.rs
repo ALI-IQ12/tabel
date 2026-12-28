@@ -363,6 +363,19 @@ impl Native {
             }
         }
         match key {
+            "template" if self.app.page == "classes" => {
+                let stage = self.app.db.stage();
+                let Some(&grade) = k
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| stage.templates().get(n))
+                else {
+                    return;
+                };
+                self.event("open:gradeform:new", "");
+                self.form.insert("name".into(), grade.into());
+                self.form.insert("template".into(), "1".into());
+            }
             "walk" => self.walk_command(k, std::time::Instant::now()),
             "inherited" => self.message(match k {
                 "كل الأيام" => "هذا المنع يسري على جميع الأيام. اختر «جميع الأيام» لتعديله.",
