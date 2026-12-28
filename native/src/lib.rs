@@ -492,7 +492,11 @@ impl App {
                     && self.cp_runs == 0
                     && self.schedule_plan.nearly_complete;
                 let retry = matches!(outcome, Err(Stop::Limit | Stop::Error))
-                    || (bounded && matches!(outcome, Err(Stop::Infeasible)));
+                    || (bounded && matches!(outcome, Err(Stop::Infeasible)))
+                    // A bounded repair or alternate order uses the expanded
+                    // matrix. The pooled CP-SAT pass can still fit in memory.
+                    || (!cp && (bounded || self.highs_runs % 2 == 0)
+                        && matches!(outcome, Err(Stop::Size)));
                 if retry && self.time_left().as_millis() > 1250 {
                     let calls = self.highs_runs + self.cp_runs;
                     let remaining = self.time_left().as_millis() as u64;

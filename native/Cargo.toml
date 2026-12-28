@@ -1,6 +1,6 @@
 [package]
 name="jadwali"
-version="1.31.21-preview.2"
+version="1.31.21-preview.3"
 edition="2021"
 [lib]
 crate-type=["cdylib","rlib"]

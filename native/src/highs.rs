@@ -1,7 +1,9 @@
 //! Shared sparse model for HiGHS (MIP) and OR-Tools (CP-SAT).
-//! A column represents one possible (section, subject, teacher, time).
+//! Keep the expanded assignment model for move budgets and quality costs.
+//! The pooled feasibility model factors staff choices out of lesson columns.
 //! Hard pins are fixed bounds. The incumbent is a hint, not a constraint.
 mod layout;
+mod pools;
 mod quality;
 use crate::{
     model::*,
@@ -94,6 +96,47 @@ struct Rows {
     nnz: usize,
 }
 impl Rows {
+    #[allow(clippy::too_many_arguments)]
+    fn lesson(
+        &mut self,
+        a: &School,
+        l: &Lesson,
+        i: i32,
+        required_cell: usize,
+        cap: usize,
+        covered: bool,
+        late: bool,
+    ) {
+        let (c, s, k) = (l.c, l.s, l.k);
+        let d = k / 16;
+        let goal = a.classes[c].goals[s];
+        self.add(Key::Need(c, s), goal, goal, i);
+        self.add(Key::Class(c, k), required_cell, 1, i);
+        if a.classes[c].flexible[d] {
+            self.add(Key::ClassDay(c, d), 0, a.cap(c, d), i);
+        }
+        self.add(Key::Day(c, s, d), usize::from(covered), cap, i);
+        if late && !(5..=6).contains(&(k % 16)) {
+            self.add(Key::Early(c, s, d), 0, 1, i)
+        }
+    }
+    fn teacher(&mut self, a: &School, t: usize, k: usize, i: i32) {
+        let (d, p) = (k / 16, k % 16);
+        let teacher = &a.teachers[t];
+        self.add(Key::Teacher(t, k), 0, 1, i);
+        if teacher.load > 0 {
+            self.add(Key::Week(t), 0, teacher.load, i)
+        }
+        if teacher.max > 0 {
+            self.add(Key::Daily(t, d), 0, teacher.max, i)
+        }
+        let m = teacher.chain;
+        if m > 0 && m < a.periods {
+            for start in p.saturating_sub(m)..=p.min(a.periods - m - 1) {
+                self.add(Key::Chain(t, d, start), 0, m, i)
+            }
+        }
+    }
     fn add(&mut self, key: Key, min: usize, max: usize, col: i32) {
         self.map
             .entry(key)
@@ -140,6 +183,12 @@ fn run(
     if !a.verify() || a.want() == 0 || !conflicts(a, true).is_empty() {
         return Err(Stop::Invalid);
     }
+    if matches!(goal_kind, Goal::Feasible { max_changes: None }) && pools::use_pools(a) {
+        match pools::solve(a, &warm, engine, started, millis, nodes) {
+            Err(Stop::Size) => {}
+            r => return r,
+        }
+    }
     let pinned: HashSet<_> = a
         .lessons
         .iter()
@@ -158,18 +207,7 @@ fn run(
     let cold = matches!(engine, Engine::Highs(_))
         && matches!(goal_kind, Goal::Feasible { max_changes: None })
         && a.lessons.iter().all(|l| l.lock);
-    let grouped = cold
-        && a.classes.iter().enumerate().any(|(c, cl)| {
-            cl.goals.iter().enumerate().any(|(s, &n)| {
-                n > 0
-                    && a.teachers
-                        .iter()
-                        .filter(|t| t.qualified(c, s))
-                        .take(2)
-                        .count()
-                        == 2
-            })
-        });
+    let grouped = cold && pools::use_pools(a);
     let order = layout::Order::new(a, grouped);
     for &c in &order.classes {
         let cl = &a.classes[c];
@@ -237,28 +275,8 @@ fn run(
                             0.
                         };
                         costs.push(retained + morning);
-                        rows.add(Key::Need(c, s), goal, goal, i);
-                        rows.add(Key::Class(c, k), required_cell, 1, i);
-                        if a.classes[c].flexible[d] {
-                            rows.add(Key::ClassDay(c, d), 0, a.cap(c, d), i);
-                        }
-                        rows.add(Key::Teacher(t, k), 0, 1, i);
-                        rows.add(Key::Day(c, s, d), usize::from(cover.contains(&d)), cap, i);
-                        if late && !(5..=6).contains(&p) {
-                            rows.add(Key::Early(c, s, d), 0, 1, i)
-                        }
-                        if teacher.load > 0 {
-                            rows.add(Key::Week(t), 0, teacher.load, i)
-                        }
-                        if teacher.max > 0 {
-                            rows.add(Key::Daily(t, d), 0, teacher.max, i)
-                        }
-                        let m = teacher.chain;
-                        if m > 0 && m < a.periods {
-                            for start in p.saturating_sub(m)..=p.min(a.periods - m - 1) {
-                                rows.add(Key::Chain(t, d, start), 0, m, i)
-                            }
-                        }
+                        rows.lesson(a, &l, i, required_cell, cap, cover.contains(&d), late);
+                        rows.teacher(a, t, k, i);
                     }
                 }
                 if columns.len() == dayoffset && cover.contains(&d) {
@@ -323,6 +341,61 @@ fn run(
             return Err(Stop::Size);
         }
     }
+    let answer = invoke(
+        engine,
+        started,
+        millis,
+        nodes,
+        !matches!(goal_kind, Goal::Improve(..)),
+        &costs,
+        &lower,
+        &upper,
+        &lo,
+        &hi,
+        &start,
+        &index,
+        &value,
+        &hint,
+    )?;
+    let mut result = a.clone();
+    result.approved = false;
+    result.lessons = columns
+        .into_iter()
+        .zip(answer)
+        .filter_map(|(l, x)| (x > 0.5).then_some(l))
+        .collect();
+    if result.lessons.iter().filter(|l| saved.contains(l)).count() < minimum
+        || result.lessons.len() != a.want()
+        || shortage(&result) > 0
+        || a.lessons
+            .iter()
+            .any(|l| l.lock && !result.lessons.contains(l))
+        || !conflicts(&result, false).is_empty()
+    {
+        return Err(Stop::Invalid);
+    }
+    Ok(result)
+}
+#[allow(clippy::too_many_arguments)]
+fn invoke(
+    engine: &Engine,
+    started: std::time::Instant,
+    millis: i32,
+    nodes: i32,
+    feasibility: bool,
+    costs: &[f64],
+    lower: &[f64],
+    upper: &[f64],
+    lo: &[f64],
+    hi: &[f64],
+    start: &[i32],
+    index: &[i32],
+    value: &[f64],
+    hint: &[i32],
+) -> Result<Vec<f64>, Stop> {
+    if costs.len() > 30000 || lo.len() > 30000 || index.len() > 350000 {
+        return Err(Stop::Size);
+    }
     let mut answer = vec![0.0; costs.len()];
     let model = Model {
         columns: costs.len() as i32,
@@ -344,7 +417,7 @@ fn run(
     if remaining <= 0 {
         return Err(Stop::Limit);
     }
-    let first = i32::from(!matches!(goal_kind, Goal::Improve(..)));
+    let first = i32::from(feasibility);
     let rc = match engine {
         Engine::Highs(session) => unsafe {
             jadwali_highs_solve(&model, *session, remaining, nodes, first)
@@ -360,24 +433,7 @@ fn run(
         3 => return Err(Stop::Infeasible),
         _ => return Err(Stop::Error),
     }
-    let mut result = a.clone();
-    result.approved = false;
-    result.lessons = columns
-        .into_iter()
-        .zip(answer)
-        .filter_map(|(l, x)| (x > 0.5).then_some(l))
-        .collect();
-    if result.lessons.iter().filter(|l| saved.contains(l)).count() < minimum
-        || result.lessons.len() != a.want()
-        || shortage(&result) > 0
-        || a.lessons
-            .iter()
-            .any(|l| l.lock && !result.lessons.contains(l))
-        || !conflicts(&result, false).is_empty()
-    {
-        return Err(Stop::Invalid);
-    }
-    Ok(result)
+    Ok(answer)
 }
 pub struct Job {
     engine: Engine,
