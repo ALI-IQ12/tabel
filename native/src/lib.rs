@@ -610,9 +610,13 @@ impl App {
                 model,
                 warm,
                 ms,
-                highs::Goal::Feasible {
-                    max_changes: (self.highs_runs == 0 && self.schedule_plan.nearly_complete)
-                        .then_some(strategy::NEARBY_MOVES),
+                if self.highs_runs % 2 == 1 {
+                    highs::Goal::Retry
+                } else {
+                    highs::Goal::Feasible {
+                        max_changes: (self.highs_runs == 0 && self.schedule_plan.nearly_complete)
+                            .then_some(strategy::NEARBY_MOVES),
+                    }
                 },
                 if self.highs_runs > 0 {
                     30000

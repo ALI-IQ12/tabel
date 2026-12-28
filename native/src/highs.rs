@@ -1,6 +1,7 @@
 //! Shared sparse model for HiGHS (MIP) and OR-Tools (CP-SAT).
 //! A column represents one possible (section, subject, teacher, time).
 //! Hard pins are fixed bounds. The incumbent is a hint, not a constraint.
+mod layout;
 mod quality;
 use crate::{
     model::*,
@@ -112,7 +113,11 @@ pub enum Stop {
 }
 #[derive(Clone, Copy)]
 pub(crate) enum Goal {
-    Feasible { max_changes: Option<usize> },
+    Feasible {
+        max_changes: Option<usize>,
+    },
+    /// Alternate unrestricted attempts with the original order and hints.
+    Retry,
     Improve(usize, [usize; 3]),
 }
 fn run(
@@ -147,10 +152,38 @@ fn run(
     let mut costs = Vec::new();
     let mut lower = Vec::new();
     let mut hint = Vec::new();
-    for (c, cl) in a.classes.iter().enumerate() {
-        for (s, &goal) in cl.goals.iter().enumerate().filter(|(_, g)| **g > 0) {
+    // A partial hint can send HiGHS into a long MIP repair before it
+    // explores the full model. Start cold for new timetables. Never strip
+    // bounds, including locked lessons or a nearby repair's move budget.
+    let cold = matches!(engine, Engine::Highs(_))
+        && matches!(goal_kind, Goal::Feasible { max_changes: None })
+        && a.lessons.iter().all(|l| l.lock);
+    let grouped = cold
+        && a.classes.iter().enumerate().any(|(c, cl)| {
+            cl.goals.iter().enumerate().any(|(s, &n)| {
+                n > 0
+                    && a.teachers
+                        .iter()
+                        .filter(|t| t.qualified(c, s))
+                        .take(2)
+                        .count()
+                        == 2
+            })
+        });
+    let order = layout::Order::new(a, grouped);
+    for &c in &order.classes {
+        let cl = &a.classes[c];
+        let required_cell = usize::from(cold && layout::full_week(a, c));
+        for &s in &order.subjects {
+            let goal = cl.goals[s];
+            if goal == 0 {
+                continue;
+            }
             let (cap, cover) = a.rule(c, s);
-            let teachers = a.qualifies(c, s);
+            let mut teachers = a.qualifies(c, s);
+            if grouped {
+                teachers.sort_by_key(|&t| order.teacher_rank[t]);
+            }
             let late = a.late_repeat(c, s);
             let offset = columns.len();
             for &d in &a.days {
@@ -180,7 +213,7 @@ fn run(
                         if i >= 30000 || rows.map.len() > 30000 || rows.nnz > 350000 {
                             return Err(Stop::Size);
                         }
-                        if warm.contains(&l) {
+                        if !cold && warm.contains(&l) {
                             hint.push(i)
                         }
                         if was && minimum > 0 {
@@ -205,7 +238,7 @@ fn run(
                         };
                         costs.push(retained + morning);
                         rows.add(Key::Need(c, s), goal, goal, i);
-                        rows.add(Key::Class(c, k), 0, 1, i);
+                        rows.add(Key::Class(c, k), required_cell, 1, i);
                         if a.classes[c].flexible[d] {
                             rows.add(Key::ClassDay(c, d), 0, a.cap(c, d), i);
                         }
@@ -247,8 +280,23 @@ fn run(
     let mut index = Vec::new();
     let mut lo = Vec::new();
     let mut hi = Vec::new();
-    for (_, (min, max, mut idx)) in rows.map {
-        lo.push(min as f64);
+    let mut entries = rows.map.into_iter().collect::<Vec<_>>();
+    if grouped {
+        entries.sort_unstable_by_key(|(key, (_, _, idx))| {
+            layout::grouped_key(key, idx, &order.teacher_rank)
+        });
+    }
+    for (key, (min, max, mut idx)) in entries {
+        // A single variable cannot collide with another lesson. When a
+        // class is full, its sole option is already implied by weekly totals.
+        if grouped && idx.len() == 1 && matches!(key, Key::Class(..) | Key::Teacher(..)) {
+            continue;
+        }
+        lo.push(if grouped && min == 0 && !matches!(key, Key::Day(..)) {
+            -1e30
+        } else {
+            min as f64
+        });
         hi.push(max as f64);
         index.append(&mut idx);
         start.push(index.len() as i32);
@@ -296,7 +344,7 @@ fn run(
     if remaining <= 0 {
         return Err(Stop::Limit);
     }
-    let first = i32::from(matches!(goal_kind, Goal::Feasible { .. }));
+    let first = i32::from(!matches!(goal_kind, Goal::Improve(..)));
     let rc = match engine {
         Engine::Highs(session) => unsafe {
             jadwali_highs_solve(&model, *session, remaining, nodes, first)
