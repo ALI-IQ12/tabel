@@ -41,6 +41,7 @@ pub struct Native {
     pub(crate) form: Form,
     pub(crate) editor: Option<editor::EditRequest>,
     pub(crate) dropdown: String,
+    pub(crate) dropdown_page: usize,
     pub(crate) home_date: calendar::Date,
     pub(crate) y: f32,
     pub(crate) x: f32,
@@ -63,8 +64,6 @@ pub struct Native {
     pub emergency: Option<String>,
     pub exit: bool,
     pub system_dark: bool,
-    #[cfg(any(target_os = "android", test))]
-    automatic_pause: bool,
 }
 fn clock() -> Event {
     let utc = SystemTime::now()
@@ -196,19 +195,13 @@ impl Native {
             self.x = next_x
         }
     }
-    // Only a pause caused by hiding the window should resume automatically.
+    // Hide the animation only. Search and manual pause are independent of the surface.
     #[cfg(any(target_os = "android", test))]
     pub(crate) fn search_visibility(&mut self, visible: bool) {
         if !visible {
             if let Some(walk) = self.review_data.as_mut() {
                 walk.deadline = None;
             }
-        }
-        if !visible && self.app.modal == "running" {
-            self.dispatch("pause");
-            self.automatic_pause = self.app.modal == "paused";
-        } else if visible && std::mem::take(&mut self.automatic_pause) {
-            self.dispatch("resume");
         }
     }
     pub(crate) fn auto_trial(&self) -> bool {
@@ -369,7 +362,26 @@ impl Native {
         }
         match key {
             "walk" => self.walk_command(k, std::time::Instant::now()),
-            "drop" => self.dropdown = k.into(),
+            "inherited" => self.message(match k {
+                "كل الأيام" => "هذا المنع يسري على جميع الأيام. اختر «جميع الأيام» لتعديله.",
+                "كل الصفوف" => {
+                    "هذا المنع يسري على جميع الصفوف. اختر «جميع الصفوف» لتعديله."
+                }
+                _ => "اختر «جميع الصفوف» و«جميع الأيام» لتعديل المنع العام.",
+            }),
+            "drop" => {
+                self.dropdown = k.into();
+                self.dropdown_page = 0;
+            }
+            "drop-page" => {
+                self.dropdown = k.into();
+                self.dropdown_page = num(val);
+            }
+            "unfold" => {
+                self.form.remove("banclass");
+                self.form.remove("banday");
+                self.event(cmd, "");
+            }
             "" => {}
             "back" => {
                 if self.busy() || self.app.modal == "paused" {
@@ -931,7 +943,6 @@ impl Native {
         let cs = look
             .colors
             .map(|s| u32::from_str_radix(s.trim_start_matches('#'), 16).unwrap_or(0));
-        b.font = db.font;
         b.weight = db.font_weight;
         b.dark = dark;
         b.main = if db.hue > 0 && db.studio[dark as usize].is_none() {

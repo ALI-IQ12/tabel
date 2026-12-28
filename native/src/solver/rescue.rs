@@ -23,7 +23,7 @@ pub fn rebuild_area(best: &School, mut seed: u32) -> Vec<Lesson> {
     for &d in &best.days {
         for p in 0..best.period_limit(c, d) {
             let k = d * 16 + p;
-            if !best.subjects[s].blocked.contains(&p)
+            if !best.subjects[s].forbidden(c, d, p)
                 && !best.at(c, k).is_some_and(|l| l.lock)
                 && teachers
                     .iter()

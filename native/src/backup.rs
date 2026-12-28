@@ -70,7 +70,6 @@ pub fn load(s: &str) -> Result<Store, String> {
         || !(1..=4).contains(&data.report.weeks)
         || data.shortcuts.iter().any(|&i| i >= crate::NAV.len())
         || data.weights.iter().any(|v| !(1..=3).contains(v))
-        || data.font > 5
         || data.font_weight > 4
         || !(85..=140).contains(&data.scale)
         || data.shortcuts.len() > 4
@@ -189,6 +188,7 @@ fn legacy(db: &V) -> Result<Store, String> {
             } else {
                 num(r, "max_daily_lessons").max(1)
             },
+            bans: vec![],
             blocked: rows("subject_blocked_slots")
                 .into_iter()
                 .filter(|x| num(x, "subject_id") == id)

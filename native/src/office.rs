@@ -189,7 +189,7 @@ fn styles(colors: &[u32]) -> String {
         .map(|s| format!(r#"<{s} style="medium"><color rgb="FFFFFFFF"/></{s}>"#))
         .join("");
     format!(
-        r#"<styleSheet xmlns="{SS}"><fonts count="1"><font><sz val="11"/><name val="Arial"/><family val="2"/></font></fonts><fills count="{}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>{fills}</fills><borders count="4"><border/><border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/></border><border><left style="thin"/><right style="thin"/><top style="medium"/><bottom style="thin"/></border><border>{white}</border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="{}">{xf}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#,
+        r#"<styleSheet xmlns="{SS}"><fonts count="1"><font><sz val="11"/><name val="Alexandria"/><family val="2"/></font></fonts><fills count="{}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>{fills}</fills><borders count="4"><border/><border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/></border><border><left style="thin"/><right style="thin"/><top style="medium"/><bottom style="thin"/></border><border>{white}</border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="{}">{xf}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#,
         colors.len() + 3,
         5 + 5 * colors.len()
     )
@@ -436,7 +436,7 @@ fn para(v: &str, sz: usize, bold: bool) -> String {
         .collect::<Vec<_>>()
         .join("<w:br/>");
     format!(
-        r#"<w:p><w:pPr><w:bidi/><w:jc w:val="center"/><w:spacing w:before="0" w:after="0"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:rtl/>{}<w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr>{t}</w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:bidi/><w:jc w:val="center"/><w:spacing w:before="0" w:after="0"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Alexandria" w:hAnsi="Alexandria" w:cs="Alexandria"/><w:rtl/>{}<w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr>{t}</w:r></w:p>"#,
         if bold { "<w:b/><w:bCs/>" } else { "" }
     )
 }

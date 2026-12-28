@@ -582,6 +582,8 @@ fn android_main(app: AndroidApp) {
             ui.import(&recovery)
         }
     }
+    let mut session = crate::background::reattach(&mut ui);
+    let mut unavailable = false;
     let mut fonts = Fonts::default();
     let (mut shown, mut quit, mut draw, mut first) = (false, false, true, true);
     let (mut viewport, mut touch) = (Viewport::default(), None::<Touch>);
@@ -615,8 +617,16 @@ fn android_main(app: AndroidApp) {
             Some(Duration::from_millis(32))
         } else if editing && shown {
             Some(Duration::from_millis(80))
-        } else if (ui.busy() || ui.auto_trial()) && shown {
-            Some(Duration::from_millis(1))
+        } else if (ui.busy() || ui.auto_trial()) && (shown || session.is_some()) {
+            Some(Duration::from_millis(if ui.app.manager.throttled {
+                18
+            } else if shown {
+                1
+            } else {
+                4
+            }))
+        } else if session.is_some() {
+            Some(Duration::from_millis(180))
         } else {
             deadline
                 .into_iter()
@@ -668,6 +678,13 @@ fn android_main(app: AndroidApp) {
             }
         });
         if quit {
+            if let Some(mut active) = session.take() {
+                if matches!(ui.app.modal.as_str(), "running" | "paused") {
+                    crate::background::detach(std::mem::take(&mut ui.app), active);
+                } else {
+                    active.update(&mut ui.app, false);
+                }
+            }
             break;
         }
         shown = active && has_window;
@@ -816,7 +833,31 @@ fn android_main(app: AndroidApp) {
             ui.tick();
             draw |= !ui.auto_trial();
         }
-        if shown && ui.busy() {
+        if ui.app.modal == "running" && session.is_none() && !unavailable && shown {
+            session = crate::background::Session::begin(&app);
+            unavailable = session.is_none();
+        }
+        if let Some(service) = session.as_mut() {
+            let before = ui.app.modal.clone();
+            if !service.update(&mut ui.app, shown) {
+                session = None;
+                unavailable = matches!(ui.app.modal.as_str(), "running" | "paused");
+            }
+            if before != ui.app.modal {
+                ui.prepare_review();
+                ui.invalidate_page();
+                ui.y = 0.;
+                draw = true;
+            }
+        }
+        if unavailable && !shown && ui.app.modal == "running" {
+            ui.dispatch("pause");
+            ui.message("تعذّر تشغيل الخدمة. احتفظنا بأفضل نتيجة، اضغط استئناف.");
+        }
+        if !matches!(ui.app.modal.as_str(), "running" | "paused") {
+            unavailable = false;
+        }
+        if (shown || session.is_some()) && ui.busy() {
             // A bounded slice keeps input responsive. A solver attempt does
             // not need to repaint the entire phone screen.
             let until = Instant::now() + Duration::from_millis(8);

@@ -57,11 +57,16 @@ pub fn pick(b: &mut Board, y: &mut f32, colors: &[(&str, u32)], active: usize, c
     }
     *y += 9.;
 }
-pub const FONTS: [(&str, usize); 3] = [("الإسكندرية", 0), ("خط جدولي", 1), ("خط كلاسيكي", 5)];
-
 fn heading(b: &mut Board, y: f32, icon: u32, t: &str) {
     b.icon(R(b.w - 54., y, 30., 50.), icon, 19., b.accent);
-    b.text(R(30., y, b.w - 86., 50.), t, 17., b.ink, 2, 1);
+    b.text(
+        R(30., y, b.w - 86., 50.),
+        t,
+        crate::render::SECTION,
+        b.ink,
+        1,
+        1,
+    );
 }
 fn divider(b: &mut Board, y: f32) {
     b.fill(R(28., y, b.w - 56., 1.), 0., b.edge);
@@ -153,31 +158,9 @@ pub fn settings(b: &mut Board, y: &mut f32, app: &App) {
     b.icon(R(25., top + 171., 34., 72.), 0xe071, 19., b.muted);
     b.hit(R(25., top + 172., w - 50., 70.), "open:look");
     top += 262.;
-    b.card(R(16., top, w - 32., 545.));
+    b.card(R(16., top, w - 32., 446.));
     heading(b, top, 0xe197, "الخط والحركة");
-    b.rt(
-        R(30., top + 54., w - 60., 31.),
-        "نوع الخط",
-        14.,
-        b.ink,
-        false,
-    );
-    let rect = R(30., top + 87., w - 60., 50.);
-    b.fill(rect, 14., b.edge);
-    b.fill(rect.pad(1.), 13., b.bg);
-    let label_text = FONTS
-        .iter()
-        .find(|(_, id)| *id == app.db.font)
-        .map_or("خط جدولي", |f| f.0);
-    b.rt(
-        R(80., top + 87., w - 128., 50.),
-        label_text,
-        16.,
-        b.ink,
-        true,
-    );
-    b.icon(R(34., top + 87., 33., 50.), 0xe071, 15., b.muted);
-    b.hit(rect, "open:pick:font");
+    top -= 99.;
     divider(b, top + 151.);
     b.rt(
         R(165., top + 158., w - 195., 48.),

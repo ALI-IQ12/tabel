@@ -375,11 +375,18 @@ fn paint_tile(b: &mut Board, r: R, id: usize, sub: &str) {
         None,
     );
     b.fill(R(x + 1., y + 111., w - 2., h - 135.), 0., b.surface);
-    b.text(R(x + 11., y + 124., w - 22., 24.), title, 13.1, b.ink, 2, 1);
+    b.text(
+        R(x + 11., y + 124., w - 22., 24.),
+        title,
+        crate::render::ITEM,
+        b.ink,
+        1,
+        1,
+    );
     b.rt(
         R(x + 11., y + 149., w - 22., sub.lines().count() as f32 * 18.),
         sub,
-        11.,
+        crate::render::CAPTION,
         b.muted,
         false,
     );
@@ -389,11 +396,17 @@ impl Native {
         let a = self.app.a();
         let w = b.w;
         let top = 74. - self.y;
-        b.rt(R(14., top, w - 28., 29.), "التقارير", 21., b.ink, true);
+        b.rt(
+            R(14., top, w - 28., 29.),
+            "التقارير",
+            crate::render::TITLE,
+            b.ink,
+            true,
+        );
         b.rt(
             R(14., top + 43., w - 28., 43.),
             "مكتبة التقارير",
-            21.,
+            crate::render::SECTION,
             b.ink,
             true,
         );

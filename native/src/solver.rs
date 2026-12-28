@@ -1,6 +1,7 @@
 //! Constraint checks and bounded local timetable search. Shared with manual moves.
 use crate::model::*;
 mod endgame;
+pub(crate) mod portfolio;
 mod rescue;
 pub(crate) use endgame::{deficits, diversify_options, reasons, Endgame};
 pub use rescue::{rebuild_area, Tree};
@@ -100,7 +101,7 @@ impl<'a> Grid<'a> {
         if self.rooms[c][d].count_ones() as usize >= a.cap(c, d) {
             return Err("اكتمل الحد اليومي للشعبة");
         }
-        if a.subjects[s].blocked.contains(&p) {
+        if a.subjects[s].forbidden(c, d, p) {
             return Err("الفترة ممنوعة للمادة");
         }
         if !r.teachers.contains(&t) {
@@ -445,7 +446,7 @@ pub fn preflight(a: &School) -> Vec<String> {
             for &d in &a.days {
                 let space = (0..a.period_limit(c, d))
                     .filter(|p| {
-                        !sub.blocked.contains(p)
+                        !sub.forbidden(c, d, *p)
                             && ts
                                 .iter()
                                 .any(|&t| a.teachers[t].available(c, s, d * 16 + p))
@@ -557,7 +558,7 @@ pub(crate) fn repair_chain(best: &School, mut seed: u32, mode: usize, depth: usi
         for &d in &best.days {
             for p in 0..best.period_limit(c, d) {
                 let k = d * 16 + p;
-                if grid.slots[c][k].is_some() || best.subjects[s].blocked.contains(&p) {
+                if grid.slots[c][k].is_some() || best.subjects[s].forbidden(c, d, p) {
                     continue;
                 }
                 for &t in &grid.rules[c][s].teachers {
@@ -634,7 +635,14 @@ pub fn attempt(a: &School, mut seed: u32, mode: usize, deep: bool) -> Vec<Lesson
                 .map(|&t| a.teachers[t].off.len())
                 .min()
                 .unwrap_or(0)
-                + a.subjects[s].blocked.len() * 5;
+                + (a.subjects[s].blocked.len()
+                    + a.subjects[s]
+                        .bans
+                        .iter()
+                        .filter(|e| e.1.is_none_or(|k| k == c))
+                        .count()
+                        .min(12))
+                    * 5;
             let priority = n * 4
                 + scarcity * 3
                 + if !r.days.is_empty() { 25 } else { 0 }
@@ -916,7 +924,7 @@ pub fn improve_range(
                 let l = a.lessons[j];
                 let k = opposite(l.k);
                 k % 16 >= a.period_limit(l.c, k / 16)
-                    || a.subjects[l.s].blocked.contains(&(k % 16))
+                    || a.subjects[l.s].forbidden(l.c, k / 16, k % 16)
                     || !a.teachers[l.t].available(l.c, l.s, k)
             })
         {

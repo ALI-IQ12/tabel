@@ -1,5 +1,7 @@
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(target_os = "android")]
+mod background;
 mod backup;
 mod calendar;
 pub mod capacity;
@@ -40,6 +42,49 @@ fn num(v: &str) -> usize {
 }
 fn n(data: &Form, k: &str) -> usize {
     num(field(data, k))
+}
+fn ban_key(p: usize, c: usize, d: usize) -> String {
+    if c == 0 && d == 0 {
+        format!("p{p}")
+    } else {
+        format!("ban-{c}-{d}-{p}")
+    }
+}
+fn ban_scope(f: &Form, p: usize) -> SubjectBan {
+    (
+        p,
+        n(f, "banclass").checked_sub(1),
+        n(f, "banday").checked_sub(1),
+    )
+}
+// A general ban can only be removed at the scope where it was set.
+fn inherited_ban(f: &Form, selected: impl Fn(usize, usize) -> bool) -> Option<&'static str> {
+    let (c, d) = (n(f, "banclass"), n(f, "banday"));
+    if selected(c, d) {
+        return None;
+    }
+    if (c > 0 || d > 0) && selected(0, 0) {
+        Some("الكل")
+    } else if c > 0 && selected(0, d) {
+        Some("كل الصفوف")
+    } else if d > 0 && selected(c, 0) {
+        Some("كل الأيام")
+    } else {
+        None
+    }
+}
+fn period_label(p: usize, inherited: Option<&str>) -> String {
+    if let Some(scope) = inherited {
+        format!("{} · {scope}", NUM[p])
+    } else {
+        format!("الحصة {}", NUM[p])
+    }
+}
+fn parse_ban(k: &str) -> Option<SubjectBan> {
+    let mut xs = k.strip_prefix("ban-")?.split('-');
+    let c = xs.next()?.parse::<usize>().ok()?.checked_sub(1);
+    let d = xs.next()?.parse::<usize>().ok()?.checked_sub(1);
+    Some((xs.next()?.parse().ok()?, c, d))
 }
 fn filter_ids(data: &Form, key: &str, size: usize) -> Vec<usize> {
     (0..size)
@@ -87,6 +132,7 @@ struct App {
     #[cfg(any(target_os = "android", feature = "host-highs"))]
     quality_start: std::time::Duration,
     tree: Tree,
+    manager: portfolio::Portfolio,
     endgames: [Endgame; 3],
     missing_open: bool,
     #[cfg(any(target_os = "android", feature = "host-highs"))]
@@ -162,6 +208,7 @@ impl App {
         }
     }
     fn clear_candidates(&mut self) {
+        self.manager.idle();
         self.search_source = None;
         self.relief = Default::default();
         self.auto_trial = false;
@@ -275,15 +322,21 @@ impl App {
             .map(|s| &s.school)
             .unwrap_or(&self.db.school);
         let score = preference_score(&res, source, mode, self.search_weights);
+        let elapsed =
+            std::time::Duration::from_secs(self.seconds as u64).saturating_sub(self.time_left());
         if self.comparing {
             let slot = &mut self.alternatives[mode];
             if slot.as_ref().is_none_or(|(prior, _)| {
                 score < preference_score(prior, source, mode, self.search_weights)
             }) {
+                self.manager.gained(mode, score.0, self.round / 3, elapsed);
                 *slot = Some((res.clone(), native));
             }
         }
         if mode == self.strategy && score < self.score {
+            if !self.comparing {
+                self.manager.gained(mode, score.0, self.round, elapsed);
+            }
             self.candidate = Some(res);
             self.native_won = native;
             self.score = score;
@@ -310,6 +363,7 @@ impl App {
         self.paused_remaining = Some(remaining);
         self.deadline = None;
         self.modal = "paused".into();
+        self.manager.idle();
         // End the worker as well as the foreground slices. A later session
         // can start from the retained best timetable.
         #[cfg(any(target_os = "android", feature = "host-highs"))]
@@ -329,6 +383,7 @@ impl App {
         }
     }
     fn finish_search(&mut self) {
+        self.manager.idle();
         let budget = std::time::Duration::from_secs(self.seconds as u64);
         self.elapsed = budget.saturating_sub(self.time_left());
         self.deadline = None;
@@ -437,12 +492,32 @@ impl App {
                     && self.schedule_plan.nearly_complete;
                 let retry = matches!(outcome, Err(Stop::Limit | Stop::Error))
                     || (bounded && matches!(outcome, Err(Stop::Infeasible)));
-                if retry
-                    && self.highs_runs + self.cp_runs < 9
-                    && self.time_left().as_millis() > 1250
+                if retry && self.time_left().as_millis() > 1250 {
+                    let calls = self.highs_runs + self.cp_runs;
+                    let remaining = self.time_left().as_millis() as u64;
+                    let delay = if calls <= 2 {
+                        350
+                    } else if matches!(outcome, Err(Stop::Error)) {
+                        4000
+                    } else if self.manager.throttled {
+                        5000
+                    } else {
+                        (remaining / 26).clamp(450, 6000)
+                    };
+                    self.retry_after = Some(
+                        std::time::Instant::now()
+                            + std::time::Duration::from_millis(delay.min(remaining / 3)),
+                    );
+                }
+                // An infeasible neighbourhood is never a proof for the full week.
+                if matches!(outcome, Err(Stop::Infeasible)) && !bounded && self.needs_more_search()
                 {
-                    self.retry_after =
-                        Some(std::time::Instant::now() + std::time::Duration::from_millis(350));
+                    self.manager.proof = true;
+                    self.highs_skipped =
+                        Some("تعارض مؤكد في النموذج الكامل. راجع قيود الحصص المتبقية.");
+                    self.ended_by = "يتعذّر إكمال الجدول بالقيود الحالية";
+                    self.finish_search();
+                    return;
                 }
                 self.highs_skipped = match outcome {
                     Ok(mut answer) => {
@@ -510,18 +585,21 @@ impl App {
         let mut model = source.clone();
         let mut ms = ms;
         let round = self.highs_runs + self.cp_runs;
-        // After the first HiGHS attempt, use an unrestricted CP-SAT pass.
-        // Keep six HiGHS opportunities plus up to three CP-SAT attempts,
-        // sharing the selected wall-clock budget and a single worker slot.
-        let cp = self.cp_runs < 3 && self.highs_runs > self.cp_runs;
+        // Alternate full-model passes until the live deadline. Rust keeps
+        // exploring in parallel; at most one additional math worker is active.
+        let cp = self.highs_runs > self.cp_runs;
         if round > 0 {
             let mut seed = self.seed.wrapping_add((round * 733) as u32);
             solver::shuffle(&mut model.days, &mut seed);
             if !cp && self.highs_runs % 2 == 0 {
                 warm.retain(|l| l.lock);
             }
-            ms = (self.time_left().as_millis() / 2)
-                .min(20000)
+            let left = self.time_left().as_millis();
+            let reserve = if left > 8000 { left / 3 } else { 150 };
+            let ceiling = if self.manager.throttled { 4000 } else { 20000 };
+            ms = left
+                .saturating_sub(reserve)
+                .min(ceiling)
                 .min(4000 + 4000 * self.highs_runs as u128) as i32;
         }
         self.native_job = if cp {
@@ -570,9 +648,38 @@ impl App {
                 if mode == 2 {
                     result.lessons = compact_day(&sol);
                 }
+                self.manager.remember(mode, &result.lessons);
                 self.consider(result, mode, native);
             }
         }
+    }
+    fn live_status(&self) -> String {
+        let mut engine = if self.refinement > 0 {
+            "تحسين التوقيت".to_owned()
+        } else {
+            portfolio::NAMES[self.manager.route].to_owned()
+        };
+        #[cfg(any(target_os = "android", feature = "host-highs"))]
+        if let Some(job) = &self.native_job {
+            let name = if job.is_cp() { "CP-SAT" } else { "HiGHS" };
+            engine = if self.quality_mode.is_some() {
+                format!("{name} · تحسين التوقيت")
+            } else {
+                format!("{engine} + {name}")
+            };
+        }
+        if self.manager.active() {
+            engine.push_str(" + بحث موازٍ");
+        }
+        let spent =
+            std::time::Duration::from_secs(self.seconds as u64).saturating_sub(self.time_left());
+        let since = self
+            .manager
+            .improved_at
+            .map_or("بانتظار أول تحسّن".into(), |at| {
+                format!("آخر تحسّن قبل {} ث", spent.saturating_sub(at).as_secs())
+            });
+        format!("{engine} · {since}")
     }
     fn attempt_progress(&self) -> String {
         let (a, b, c) = (
@@ -580,7 +687,22 @@ impl App {
             self.search_counts[1],
             self.search_counts[2],
         );
-        let mut parts = vec![];
+        let mut parts = vec![format!(
+            "نتائج جديدة {} · مكرّرة مستبعدة {}",
+            self.manager.unique, self.manager.duplicates
+        )];
+        if self.manager.throttled && self.modal == "running" {
+            parts.push("خفّضنا استهلاك الطاقة بسبب حرارة الجهاز أو وضع التوفير".into());
+        }
+        if self.manager.parallel > 0 {
+            parts.push(format!("محاولات موازية مكتملة {}", self.manager.parallel));
+        }
+        if self.manager.widening > 0 {
+            parts.push(format!("توسيع النطاق {}", self.manager.widening));
+        }
+        if self.manager.walks > 0 {
+            parts.push(format!("تابو {}", self.manager.walks));
+        }
         let tries: usize = self.endgames.iter().map(|e| e.passes).sum();
         if tries > 0 {
             parts.push(format!("إنقاذ الحصص المتبقية {tries}"));
@@ -617,14 +739,14 @@ impl App {
             parts.push(if self.cp_complete {
                 "CP-SAT وجد حلاً كاملاً".into()
             } else {
-                format!("تشغيل CP-SAT {} مرة", self.cp_runs)
+                format!("جلسات CP-SAT {}", self.cp_runs)
             });
         }
         if self.highs_runs > 0 {
             parts.push(if self.highs_complete {
                 "HiGHS وجد حلاً كاملاً".into()
             } else {
-                format!("تشغيل HiGHS {} مرة", self.highs_runs)
+                format!("جلسات HiGHS {}", self.highs_runs)
             })
         }
         #[cfg(any(target_os = "android", feature = "host-highs"))]
@@ -697,7 +819,17 @@ impl App {
         }
         #[cfg(any(target_os = "android", feature = "host-highs"))]
         if self.refinement == 0 && self.page != "whatif" {
-            self.solver_job()
+            self.solver_job();
+            if self.modal != "running" {
+                return;
+            }
+        }
+        if let Some((other, mode)) = self.manager.poll() {
+            if shortage(&other) == 0 {
+                self.accept_complete(other, false);
+            } else if self.manager.remember(mode, &other.lessons) {
+                self.consider(other, mode, false);
+            }
         }
         self.extend_if_incomplete();
         if self.round >= self.rounds {
@@ -807,7 +939,34 @@ impl App {
         } else {
             [0, 1, 0, 2][pass % 4]
         };
+        let adaptive = self.page == "distribute" && partial.is_some() && !near && !chain_first;
+        let radius = self.manager.radius(mode, pass);
+        let route = if adaptive {
+            self.manager.choose(
+                mode,
+                pass,
+                route,
+                partial.is_some_and(|a| shortage(a) <= Endgame::threshold(a.want())),
+            )
+        } else if partial.is_none() {
+            0
+        } else {
+            route
+        };
+        self.manager.route = route;
+        if adaptive && pass >= 10 && self.time_left().as_millis() > 500 {
+            if let Some(best) = partial.filter(|b| b.want() >= 60) {
+                self.manager.request(best, seed, radius, mode);
+            }
+        }
         res.lessons = match partial {
+            Some(best) if route == portfolio::LNS => {
+                self.manager.widening += 1;
+                portfolio::neighbourhood(best, seed, radius, mode)
+            }
+            Some(best) if route == portfolio::TABU => {
+                self.manager.walk(best, seed, mode, self.search_weights)
+            }
             Some(best) if route == 1 => {
                 self.search_counts[1] += 1;
                 let depth = if chain_first {
@@ -870,12 +1029,18 @@ impl App {
         if mode == 2 && shortage(&res) == 0 {
             res.lessons = compact_day(&res);
         }
+        let novel = self.manager.remember(mode, &res.lessons);
+        let prev = self.manager.improved_at;
         if self.comparing && shortage(&res) == 0 {
             // A valid complete week is also feasible for the other objectives.
             // Score each independently before continuing their own refinement.
             self.accept_complete(res, false);
-        } else {
+        } else if novel {
             self.consider(res, mode, false);
+        }
+        if adaptive {
+            self.manager
+                .feedback(mode, pass, route, novel, self.manager.improved_at != prev);
         }
         self.round += 1;
         let ideal = !self.comparing && self.score == (0, 0);
@@ -951,8 +1116,21 @@ impl App {
                 return Ok(());
             }
             "block" => {
-                let s = &mut a.subjects[x];
-                if s.blocked.contains(&y) {
+                let rule = ban_scope(f, y);
+                if y >= a.periods
+                    || rule.1.is_some_and(|k| k >= a.classes.len())
+                    || rule.2.is_some_and(|d| !a.days.contains(&d))
+                {
+                    return Err("تحقّق من الصف واليوم.".into());
+                }
+                let s = a.subjects.get_mut(x).ok_or("اختر المادة")?;
+                if rule.1.is_some() || rule.2.is_some() {
+                    if s.selected(rule) {
+                        s.bans.retain(|&r| r != rule);
+                    } else {
+                        s.bans.push(rule)
+                    }
+                } else if s.blocked.contains(&y) {
                     s.blocked.retain(|p| *p != y)
                 } else {
                     s.blocked.push(y)
@@ -1005,14 +1183,13 @@ impl App {
                 self.menu = !self.menu;
                 return Ok(());
             }
-            "theme" | "scale" | "font" | "weight" | "motion" | "reset-size" | "stats" => {
+            "theme" | "scale" | "weight" | "motion" | "reset-size" | "stats" => {
                 match par(0) {
                     "theme" => {
                         self.db.auto = x == 2;
                         self.db.dark = x == 1 || x == 2 && e.v == "1"
                     }
                     "scale" => self.db.scale = v.clamp(85, 140),
-                    "font" => self.db.font = v.min(5),
                     "weight" => self.db.font_weight = v.min(4),
                     "motion" => self.db.still = !self.db.still,
                     "stats" => self.db.no_stats = !self.db.no_stats,
@@ -1552,7 +1729,8 @@ impl App {
                     icon: n(f, "icon"),
                     morning: 1 + n(f, "morning").min(2),
                     code: field(f, "code").to_string(),
-                    blocked: filter_ids(f, "p", a.periods),
+                    bans: f.keys().filter_map(|k| parse_ban(k)).collect(),
+                    blocked: filter_ids(f, "p", 12),
                 };
                 if i == a.subjects.len() {
                     a.subjects.push(s);
@@ -1984,6 +2162,16 @@ impl App {
                 self.cp_complete = false;
                 self.tree = Tree::default();
                 self.endgames = Default::default();
+                self.manager = portfolio::Portfolio::default();
+                if let Some(best) = &self.candidate {
+                    for mode in 0..3 {
+                        if self.comparing || mode == self.strategy {
+                            self.manager.remember(mode, &best.lessons);
+                            self.manager.last_initial(mode, shortage(best));
+                        }
+                    }
+                    self.manager.unique = 0;
+                }
                 self.relief = Default::default();
                 self.auto_trial = false;
                 self.missing_open = false;
@@ -2567,6 +2755,40 @@ mod engine_tests {
         ui.tap(r.0 + r.2 * 0.5, r.1 + r.3 * 0.5);
     }
 
+    #[test]
+    fn touch_ban_menus_apply_only_to_selected_day_and_class() {
+        let mut ui = Native::with_test_school();
+        let mut fonts = render::Fonts::default();
+        ui.dispatch("nav:subjects");
+        for action in [
+            "unfold:0",
+            "drop:banclass",
+            "set:banclass:1",
+            "drop:banday",
+            "set:banday:2",
+            "block:0:1",
+        ] {
+            visible_tap(&mut ui, &mut fonts, action);
+        }
+        assert!(ui.app.a().subjects[0].forbidden(0, 1, 1));
+        assert!(!ui.app.a().subjects[0].forbidden(1, 1, 1));
+        assert!(!ui.app.a().subjects[0].forbidden(0, 2, 1));
+        ui.dispatch("open:subject:0");
+        for action in [
+            "flip:p0",
+            "drop:banclass",
+            "set:banclass:1",
+            "drop:banday",
+            "set:banday:2",
+            "inherited:الكل",
+            "flip:ban-1-2-1",
+        ] {
+            visible_tap(&mut ui, &mut fonts, action);
+        }
+        press(&mut ui, &mut fonts, "submit");
+        assert!(ui.app.a().subjects[0].blocked.contains(&0));
+        assert!(ui.app.a().subjects[0].bans.is_empty());
+    }
     #[test]
     fn touch_grade_editor_preserves_group_assignments_and_rejects_duplicate_names() {
         let mut ui = Native::with_test_school();
@@ -3650,6 +3872,11 @@ mod engine_tests {
         press(&mut ui, &mut fonts, "set:seconds:600");
         press(&mut ui, &mut fonts, "deepsearch");
         assert_eq!(ui.app.seconds, 1800);
+        // Exercise manual stop, independent of a native infeasibility proof.
+        #[cfg(feature = "host-highs")]
+        {
+            ui.app.highs_skipped = Some("اختبار التوقف اليدوي");
+        }
         for _ in 0..455 {
             ui.tick();
         }
@@ -3707,6 +3934,10 @@ mod engine_tests {
         assert!(ui.busy());
         assert_eq!(ui.app.seconds, 600);
         assert_eq!(ui.app.search_weights[1], 3);
+        #[cfg(feature = "host-highs")]
+        {
+            ui.app.highs_skipped = Some("اختبار تبديل النافذة");
+        }
         for _ in 0..4 {
             ui.tick();
         }
@@ -3730,15 +3961,15 @@ mod engine_tests {
         ui.tick();
         assert_eq!(ui.app.round, 5);
         ui.search_visibility(false);
-        assert!(!ui.busy());
+        assert!(ui.busy());
         let remaining = ui.app.time_left();
         ui.search_visibility(false);
         std::thread::sleep(std::time::Duration::from_millis(40));
-        assert_eq!(ui.app.time_left(), remaining);
-        ui.search_visibility(true);
-        assert!(ui.busy() && ui.app.time_left() <= remaining);
+        assert!(ui.app.time_left() < remaining);
         ui.tick();
         assert_eq!(ui.app.round, 6);
+        ui.search_visibility(true);
+        assert!(ui.busy() && ui.app.time_left() <= remaining);
         press(&mut ui, &mut fonts, "pause");
         let remaining = ui.app.time_left();
         let best = ui.app.candidate.clone();
@@ -3975,6 +4206,10 @@ mod engine_tests {
         for deep in [false, true] {
             let mut app = unfinished(deep);
             let before = app.db.school.clone();
+            #[cfg(feature = "host-highs")]
+            {
+                app.highs_skipped = Some("اختبار المهلة دون محرك رياضي");
+            }
             let limit = if deep { 150 } else { 90 };
             assert_eq!(app.initial_rounds, limit);
             assert_eq!(app.seconds, 600);
@@ -3994,8 +4229,9 @@ mod engine_tests {
             assert!(app.search_counts[..3].iter().all(|&v| v > 0));
             assert!(!app.schedule_plan.blocked);
             assert!(app.tree.nodes > 0);
-            #[cfg(any(target_os = "android", feature = "host-highs"))]
-            assert_eq!(app.highs_runs, 1);
+            assert_eq!(app.highs_runs, 0);
+            assert!(app.manager.duplicates > 0 && app.manager.unique < app.round);
+            assert!(app.manager.widening > 0 && app.manager.walks > 0);
             app.deadline = Some(std::time::Instant::now());
             app.step();
             assert_eq!(app.modal, "result");
@@ -4009,6 +4245,10 @@ mod engine_tests {
         let start = std::time::Instant::now();
         let mut app = unfinished(true);
         let before = app.db.school.clone();
+        #[cfg(feature = "host-highs")]
+        {
+            app.highs_skipped = Some("اختبار المهلة دون محرك رياضي");
+        }
         let mut next = 2;
         while app.modal == "running" {
             app.step();
@@ -4025,12 +4265,34 @@ mod engine_tests {
         }
         assert!(start.elapsed().as_secs() >= 600);
         assert_eq!(app.ended_by, "انتهى الوقت المحدد");
-        assert_eq!(app.round, app.search_counts.iter().sum::<usize>());
+        assert_eq!(
+            app.round,
+            app.search_counts.iter().sum::<usize>() + app.manager.widening + app.manager.walks
+        );
         assert!(app.round > 150);
         assert_eq!(shortage(app.candidate.as_ref().unwrap()), 1);
         assert_eq!(before, app.db.school);
     }
 
+    #[test]
+    #[cfg(feature = "host-highs")]
+    fn unbounded_proof_stops_impossible_week_without_waiting_for_deadline() {
+        for compare in [false, true] {
+            let mut app = unfinished(true);
+            app.comparing = compare;
+            let old = app.db.school.clone();
+            let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while app.modal == "running" && std::time::Instant::now() < limit {
+                app.step();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            assert!(app.manager.proof);
+            assert_eq!(app.modal, "result");
+            assert_eq!(app.db.school, old);
+            assert_eq!(shortage(app.candidate.as_ref().unwrap()), 1);
+            assert!(app.ended_by.contains("يتعذّر"));
+        }
+    }
     #[test]
     fn manual_stop_and_cancel_keep_active_data() {
         for cmd in ["stop", "close"] {

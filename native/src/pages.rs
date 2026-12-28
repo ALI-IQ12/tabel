@@ -149,9 +149,32 @@ fn search_options(key: &str) -> &'static [(usize, &'static str)] {
     }
 }
 impl Native {
+    pub(crate) fn ban_fields(&self, b: &mut Board, top: f32, x: f32) {
+        let w = (b.w - 2. * x - 8.) / 2.;
+        self.search_field(b, R(x + w + 8., top, w, 62.), "banclass", "الصف");
+        self.search_field(b, R(x, top, w, 62.), "banday", "اليوم");
+    }
+    fn field_options<'a>(&'a self, key: &str) -> Vec<(usize, &'a str)> {
+        let a = self.app.a();
+        match key {
+            "banclass" => std::iter::once((0, "جميع الصفوف"))
+                .chain(
+                    a.classes
+                        .iter()
+                        .enumerate()
+                        .map(|(i, c)| (i + 1, c.name.as_str())),
+                )
+                .collect(),
+            "banday" => std::iter::once((0, "جميع الأيام"))
+                .chain(a.days.iter().map(|&d| (d + 1, DAYS[d])))
+                .collect(),
+            _ => search_options(key).to_vec(),
+        }
+    }
     pub(crate) fn search_field(&self, b: &mut Board, r: R, key: &str, title: &str) {
         let current = n(&self.form, key);
-        let label = search_options(key)
+        let label = self
+            .field_options(key)
             .iter()
             .find(|v| v.0 == current)
             .map_or("", |v| v.1);
@@ -189,21 +212,49 @@ impl Native {
         let Some((r, _)) = b.hits.iter().find(|(_, k)| k == &field).cloned() else {
             return;
         };
-        let options = search_options(key);
+        let options = self.field_options(key);
         let current = n(&self.form, key);
-        let h = options.len() as f32 * 48. + 12.;
+        let page_size = (((b.h - 122.) / 48.).floor() as usize).clamp(2, 9);
+        let pages = options.len().div_ceil(page_size).max(1);
+        let page = self.dropdown_page.min(pages - 1);
+        let rows = options
+            .iter()
+            .skip(page * page_size)
+            .take(page_size)
+            .collect::<Vec<_>>();
+        let h = (rows.len() + usize::from(pages > 1)) as f32 * 48. + 12.;
         let top = if r.1 + r.3 + 5. + h < b.h - 16. {
             r.1 + r.3 + 5.
         } else {
             (r.1 - 5. - h).max(74.).min((b.h - h - 12.).max(0.))
         };
-        let menu = R(r.0, top, r.2, h);
+        let menu = if key.starts_with("ban") {
+            R(20., top, b.w - 40., h)
+        } else {
+            R(r.0, top, r.2, h)
+        };
         b.hits.clear();
         let screen = R(0., 0., b.w, b.h);
         b.hit(screen, "dismissdrop");
         b.alpha(screen, 0., INK, 33);
         b.card(menu);
-        for (i, &(id, label)) in options.iter().enumerate() {
+        if pages > 1 {
+            let y = top + h - 50.;
+            let w = (menu.2 - 24.) / 2.;
+            for (x, t, p) in [
+                (menu.0 + 8., "السابق", page.checked_sub(1)),
+                (
+                    menu.0 + w + 16.,
+                    "التالي",
+                    (page + 1 < pages).then_some(page + 1),
+                ),
+            ] {
+                if let Some(idx) = p {
+                    b.btn(R(x, y, w, 42.), t, format!("drop-page:{key}:{idx}"), false);
+                }
+            }
+        }
+        for (i, &&(id, label)) in rows.iter().enumerate() {
             let row = R(menu.0 + 6., top + 6. + i as f32 * 48., menu.2 - 12., 48.);
             let selected = id == current;
             let fg = if selected { b.accent } else { b.ink };
@@ -252,23 +303,12 @@ fn segments(b: &mut Board, r: R, items: &[&str], selected: usize, command: &str)
 }
 
 pub(crate) fn label(b: &mut Board, y: &mut f32, t: &str) {
-    b.rt(R(20., *y, b.w - 40., 32.), t, 15., b.ink, true);
+    b.rt(R(20., *y, b.w - 40., 32.), t, SECTION, b.ink, true);
     *y += 40.;
 }
 pub(crate) fn note(b: &mut Board, y: &mut f32, t: &str) {
-    let max = ((b.w - 64.) / 7.5) as usize;
-    let mut lines = vec![String::new()];
-    for word in t.split_whitespace() {
-        if lines.last().unwrap().chars().count() + word.chars().count() > max {
-            lines.push(String::new())
-        }
-        let l = lines.last_mut().unwrap();
-        if !l.is_empty() {
-            l.push(' ')
-        }
-        *l += word
-    }
-    let h = lines.len() as f32 * 23. + 17.;
+    let lines = b.wrap_ui(t, b.w - 56., ACTION, false);
+    let h = lines.len() as f32 * (23. * b.zoom).max(20.) + 17.;
     b.card(R(14., *y, b.w - 28., h));
     b.rt(
         R(27., *y + 8., b.w - 54., h - 17.),
@@ -884,7 +924,7 @@ impl Native {
                 38.,
             ),
             nav(pg).1,
-            20.,
+            TITLE,
             b.ink,
             true,
         );
@@ -1384,7 +1424,7 @@ impl Native {
         b.rt(
             R(135., y + 6., w - 168., 48.),
             "وصول سريع",
-            16.,
+            SECTION,
             b.ink,
             true,
         );
@@ -1405,7 +1445,7 @@ impl Native {
             let r = R(w - 73., y + 9., 41., 41.);
             b.fill(r, 13., bg);
             b.icon(r, GLYPHS[idx], 20., fg);
-            b.rt(R(58., y, w - 146., 59.), NAV[idx].1, 14., b.ink, true);
+            b.rt(R(58., y, w - 146., 59.), NAV[idx].1, ITEM, b.ink, true);
             b.icon(R(26., y, 30., 59.), 0xe072, 16., b.muted);
             b.hit(R(22., y, w - 44., 59.), format!("nav:{}", NAV[idx].0));
             y += 59.;
@@ -1416,7 +1456,7 @@ impl Native {
         b.rt(
             R(120., y + 11., w - 189., 36.),
             "توزيع الحصص",
-            15.,
+            SECTION,
             b.ink,
             true,
         );
@@ -1644,7 +1684,7 @@ impl Native {
             let h = if kind == "teacher" {
                 178.
             } else if expanded {
-                218. + a.periods.div_ceil(2) as f32 * 47.
+                290. + a.periods.div_ceil(2) as f32 * 47.
             } else {
                 158.
             };
@@ -1749,18 +1789,22 @@ impl Native {
                 );
                 b.rt(
                     R(28., top + 115., w - 56., 31.),
-                    &if s.blocked.is_empty() {
+                    &if s.blocked.is_empty() && s.bans.is_empty() {
                         "لا توجد فترات ممنوعة".into()
                     } else {
-                        ar(format!("{} فترات ممنوعة", s.blocked.len()))
+                        ar(format!(
+                            "عدد قيود المنع · {}",
+                            s.blocked.len() + s.bans.len()
+                        ))
                     },
                     12.,
                     b.muted,
                     false,
                 );
                 if expanded {
+                    self.ban_fields(b, top + 146., 27.);
                     b.rt(
-                        R(24., top + 146., w - 50., 28.),
+                        R(24., top + 218., w - 50., 28.),
                         "الفترات الممنوعة",
                         14.,
                         b.ink,
@@ -1770,20 +1814,29 @@ impl Native {
                         let width = (w - 64.) / 2.;
                         let r = R(
                             28. + (1 - p % 2) as f32 * (width + 8.),
-                            top + 181. + (p / 2) as f32 * 47.,
+                            top + 253. + (p / 2) as f32 * 47.,
                             width,
                             39.,
                         );
+                        let inherited = inherited_ban(&self.form, |c, d| {
+                            s.selected((p, c.checked_sub(1), d.checked_sub(1)))
+                        });
                         b.btn(
                             r,
-                            &format!("الحصة {}", NUM[p]),
-                            format!("block:{i}:{p}"),
-                            s.blocked.contains(&p),
+                            &period_label(p, inherited),
+                            inherited.map_or_else(
+                                || format!("block:{i}:{p}"),
+                                |scope| format!("inherited:{scope}"),
+                            ),
+                            inherited.is_some() || s.selected(ban_scope(&self.form, p)),
                         )
                     }
                     b.rt(
                         R(27., top + h - 37., w - 54., 30.),
-                        &ar(format!("الحد اليومي {} · الحظر يشمل جميع الصفوف", s.cap)),
+                        &ar(format!(
+                            "الحد اليومي {} · تُجمع القيود العامة والخاصة",
+                            s.cap
+                        )),
                         12.,
                         b.muted,
                         false,
@@ -2194,7 +2247,7 @@ impl Native {
                 *y += 61.;
                 b.btn(R(left, *y, inner, 46.), "تجربة التوزيع", "checkdist", true);
                 *y += 55.;
-                b.rt(R(left,*y,inner,46.),"يعمل البحث على الجهاز دون إنترنت. تُفحص النتيجة قبل\nاعتمادها، وتبقى النسخة السابقة في الأرشيف.",11.5,b.muted,false);
+                b.rt(R(left,*y,inner,46.),"يعمل التوزيع دون إنترنت ويستمر في الخلفية.\nراجع النتيجة قبل اعتمادها. يُؤرشف الجدول السابق.",11.5,b.muted,false);
                 *y += 79.;
                 label(b, y, "توزيع الأسبوع كاملًا");
                 stats(

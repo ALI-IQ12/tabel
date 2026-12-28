@@ -256,6 +256,13 @@ impl Native {
                     );
                     put(f, "morning", s.morning - 1);
                     put(f, "code", &s.code);
+                    for &(p, c, d) in &s.bans {
+                        put(
+                            f,
+                            ban_key(p, c.map_or(0, |v| v + 1), d.map_or(0, |v| v + 1)),
+                            1,
+                        )
+                    }
                     for &p in &s.blocked {
                         put(f, format!("p{p}"), 1)
                     }
@@ -368,7 +375,6 @@ impl Native {
         sheet.edge = b.edge;
         sheet.muted = b.muted;
         sheet.dark = b.dark;
-        sheet.font = b.font;
         sheet.weight = b.weight;
         sheet.zoom = b.zoom;
         sheet.radius = 12.;
@@ -555,20 +561,7 @@ impl Native {
                     if id.starts_with("scope") {
                         button(b, y, "الكل", format!("value:{id}:0"), false)
                     }
-                    if id == "font" {
-                        for (title, number) in theme::FONTS {
-                            let old = b.font;
-                            b.font = number;
-                            button(
-                                b,
-                                y,
-                                title,
-                                format!("value:font:{number}"),
-                                app.db.font == number,
-                            );
-                            b.font = old;
-                        }
-                    } else if id == "day" {
+                    if id == "day" {
                         for &d in &a.days {
                             button(b, y, DAYS[d], format!("value:day:{d}"), d == app.day)
                         }
@@ -842,7 +835,13 @@ impl Native {
             b.fill(R(0., 0., w, 61.), 23., b.surface);
             b.fill(R(0., 28., w, 34.), 0., b.surface);
             b.hit(R(0., 0., w, 62.), "");
-            b.rt(R(70., 6., w - 88., 50.), heading, 17., b.ink, true);
+            b.rt(
+                R(70., 6., w - 88., 50.),
+                heading,
+                crate::render::SECTION,
+                b.ink,
+                true,
+            );
             let close = R(10., 7., 48., 48.);
             b.icon(close, 0xe1b1, 19., b.accent);
             b.hit(close, "back");
@@ -1030,6 +1029,8 @@ impl Native {
                     3,
                 );
                 label(b, y, "الفترات الممنوعة");
+                self.ban_fields(b, *y, 16.);
+                *y += 72.;
                 self.periods(b, y);
                 label(b, y, "لون المادة في الجدول والتقارير");
                 theme::pick(b, y, &theme::SUBJECTS, n(f, "tint"), "set:tint");
@@ -1129,12 +1130,17 @@ impl Native {
     fn periods(&self, b: &mut Board, y: &mut f32) {
         let w = (b.w - 40.) / 2.;
         for p in 0..self.app.a().periods {
-            let key = format!("p{p}");
+            let key = ban_key(p, n(&self.form, "banclass"), n(&self.form, "banday"));
+            let inherited =
+                inherited_ban(&self.form, |c, d| self.form.contains_key(&ban_key(p, c, d)));
             b.btn(
                 R(16. + (1 - p % 2) as f32 * (w + 8.), *y, w, 40.),
-                &format!("الحصة {}", NUM[p]),
-                format!("flip:{key}"),
-                self.form.contains_key(&key),
+                &period_label(p, inherited),
+                inherited.map_or_else(
+                    || format!("flip:{key}"),
+                    |scope| format!("inherited:{scope}"),
+                ),
+                inherited.is_some() || self.form.contains_key(&key),
             );
             if p % 2 == 1 || p + 1 == self.app.a().periods {
                 *y += 48.
@@ -1417,7 +1423,7 @@ impl Native {
                         )),
                     );
                 }
-                note(b,y,"يستمر البحث عند وجود نقص حتى اكتمال الحصص أو انتهاء الوقت. يمكنك إيقافه واستئنافه.");
+                note(b,y,"يستمر البحث في الخلفية حتى اكتمال الحصص أو ثبوت تعارض أو انتهاء الوقت. يمكنك إيقافه واستئنافه من الإشعار.");
                 button(b, y, "بدء البحث", "deepsearch", true)
             }
             "running" | "paused" => {
@@ -1462,8 +1468,8 @@ impl Native {
                         format!("الوقت المتبقي {} د و{} ث", left / 60, left % 60)
                     } else {
                         format!(
-                            "المحاولة {} · الوقت المتبقي {} د و{} ث",
-                            app.round,
+                            "نتائج جديدة {} · المتبقي {} د و{} ث",
+                            app.manager.unique,
                             left / 60,
                             left % 60
                         )
@@ -1508,6 +1514,16 @@ impl Native {
                     b.hit(R(b.w - 14. - w / 3., *y, w / 3., 82.), "missing");
                 }
                 *y += 100.;
+                if !paused {
+                    b.rt(
+                        R(20., *y, b.w - 40., 30.),
+                        &ar(app.live_status()),
+                        13.,
+                        b.ink,
+                        true,
+                    );
+                    *y += 38.;
+                }
                 if missing > 0 {
                     button(
                         b,
@@ -1611,7 +1627,7 @@ impl Native {
                     b,
                     y,
                     &ar(format!(
-                        "{} · {} محاولة · {:.1} ثانية",
+                        "{} · {} جولة بحث · {:.1} ثانية",
                         app.ended_by,
                         app.round,
                         app.elapsed.as_secs_f32()

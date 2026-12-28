@@ -241,7 +241,6 @@ fn shared_subject_color() {
             "open:subject:1",
             "set:tint:6",
             "submit",
-            "value:font:5",
             "color:7",
             "value:scale:140",
         ],
@@ -406,16 +405,9 @@ fn system_theme_changes_before_the_moon_button_is_tapped() {
         assert_eq!(saved(&Native::new(&ui.snapshot())).hue, n);
     }
     ui.render(&mut fonts, 390., 882., 1.);
-    ui.tap(226., 496.);
-    ui.render(&mut fonts, 390., 882., 1.);
-    ui.tap(138., 158.);
-    assert_eq!(saved(&ui).font, 1);
-    ui.render(&mut fonts, 390., 882., 1.);
-    ui.drag(0., -105.);
-    ui.render(&mut fonts, 390., 882., 1.);
-    ui.tap(58., 680.);
-    ui.render(&mut fonts, 390., 882., 1.);
-    ui.tap(58., 734.);
+    assert!(!ui.snapshot().contains("\"font\":"));
+    ui.dispatch("compact");
+    ui.dispatch("motion");
     assert!(saved(&ui).compact && saved(&ui).still);
 }
 
@@ -520,4 +512,51 @@ fn colored_class_cards_swap_by_touch_then_undo_and_export() {
     assert_eq!(saved(&ui).school, initial);
     actions(&mut ui, &["open:output", "option:format:3", "write"]);
     assert_eq!(ui.outgoing.take().unwrap().data, report);
+}
+
+#[test]
+fn scoped_periods_survive_edits_backup_and_class_changes() {
+    let mut ui = Native::with_test_school();
+    actions(
+        &mut ui,
+        &[
+            "nav:subjects",
+            "unfold:3",
+            "set:banclass:1",
+            "set:banday:2",
+            "block:3:0",
+        ],
+    );
+    let stored = saved(&ui);
+    let s = &stored.school.subjects[3];
+    assert!(s.forbidden(0, 1, 0));
+    assert!(!s.forbidden(1, 1, 0) && !s.forbidden(0, 0, 0));
+    let mut ui = Native::new(&ui.snapshot());
+    actions(
+        &mut ui,
+        &[
+            "nav:subjects",
+            "open:subject:3",
+            "set:banclass:2",
+            "set:banday:0",
+            "flip:ban-2-0-1",
+            "set:banclass:0",
+            "set:banday:3",
+            "flip:ban-0-3-2",
+            "flip:p4",
+            "submit",
+        ],
+    );
+    let mut a = saved(&ui).school;
+    assert!(a.verify());
+    let s = &a.subjects[3];
+    assert!(s.forbidden(0, 1, 0));
+    assert!(s.forbidden(1, 0, 1) && s.forbidden(1, 4, 1) && !s.forbidden(2, 4, 1));
+    assert!(s.forbidden(0, 2, 2) && s.forbidden(3, 2, 2) && !s.forbidden(1, 1, 2));
+    assert!(s.forbidden(2, 4, 4));
+    a.lessons.clear();
+    a.remove("class", 0).unwrap();
+    assert!(!a.subjects[3].forbidden(0, 1, 0));
+    assert!(a.subjects[3].forbidden(0, 3, 1));
+    assert!(!a.subjects[3].forbidden(1, 3, 1));
 }

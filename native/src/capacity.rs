@@ -143,7 +143,7 @@ pub fn inspect(a: &School) -> Vec<String> {
                 flow.edge(root, root + 1 + d, max);
                 for p in 0..a.period_limit(c, d) {
                     let slot = d * 16 + p;
-                    if !a.subjects[s].blocked.contains(&p)
+                    if !a.subjects[s].forbidden(c, d, p)
                         && eligible
                             .iter()
                             .any(|&t| a.teachers[t].available(c, s, slot))
@@ -186,7 +186,7 @@ pub fn inspect(a: &School) -> Vec<String> {
                             a.classes[c].goals[s] > 0
                                 && teacher.qualified(c, s)
                                 && teacher.available(c, s, d * 16 + p)
-                                && !a.subjects[s].blocked.contains(&p)
+                                && !a.subjects[s].forbidden(c, d, p)
                         }) {
                             simultaneous.edge(2 + i, 2 + required.len() + t, 1)
                         }

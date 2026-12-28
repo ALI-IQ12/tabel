@@ -4,6 +4,7 @@ use crate::{model::*, solver::*};
 #[derive(Clone, Copy)]
 enum Rule {
     Subject(usize, usize),
+    ScopedSubject(usize, SubjectBan),
     Teacher(usize, usize),
     Scoped(usize, (usize, Option<usize>, Option<usize>)),
     Pin(Lesson),
@@ -16,6 +17,16 @@ impl Rule {
             Self::Subject(s, p) => {
                 a.subjects[s].blocked.retain(|&n| n != p);
                 format!("السماح بمادة {} في الحصة {}.", a.subjects[s].name, NUM[p])
+            }
+            Self::ScopedSubject(s, ban @ (p, c, d)) => {
+                a.subjects[s].bans.retain(|&b| b != ban);
+                format!(
+                    "السماح بمادة {} في الحصة {} · {} · {}.",
+                    a.subjects[s].name,
+                    NUM[p],
+                    c.map_or("جميع الصفوف", |i| a.classes[i].name.as_str()),
+                    d.map_or("جميع الأيام", |i| DAYS[i])
+                )
             }
             Self::Teacher(t, k) => {
                 a.teachers[t].off.retain(|&n| n != k);
@@ -81,6 +92,7 @@ impl Trial {
     pub fn new(a: &School) -> Self {
         let mut rules = Vec::new();
         for (s, sub) in a.subjects.iter().enumerate() {
+            rules.extend(sub.bans.iter().map(|&b| Rule::ScopedSubject(s, b)));
             rules.extend(sub.blocked.iter().map(|&p| Rule::Subject(s, p)))
         }
         for (t, teacher) in a.teachers.iter().enumerate() {
@@ -106,6 +118,7 @@ impl Trial {
         rules.sort_by_key(|rule| {
             !needs.iter().any(|&(c, s, _)| match *rule {
                 Rule::Subject(id, _) => s == id,
+                Rule::ScopedSubject(id, (_, cl, _)) => s == id && cl.is_none_or(|k| k == c),
                 Rule::Teacher(t, _) | Rule::Scoped(t, _) => a.teachers[t].qualified(c, s),
                 Rule::Pin(l) => l.c == c || a.teachers[l.t].qualified(c, s),
                 _ => false,

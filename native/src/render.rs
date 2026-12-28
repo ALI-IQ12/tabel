@@ -110,10 +110,8 @@ impl Default for Fonts {
             faces.push(f);
         }
         faces.push(Face::from_slice(include_bytes!("../assets/lucide.ttf"), 0).unwrap());
-        faces.push(Face::from_slice(include_bytes!("../assets/Report-Regular.ttf"), 0).unwrap());
-        faces.push(Face::from_slice(include_bytes!("../assets/UI-Regular.ttf"), 0).unwrap());
-        faces.push(Face::from_slice(include_bytes!("../assets/UI-Bold.ttf"), 0).unwrap());
-        faces.push(Face::from_slice(include_bytes!("../assets/Arabic-Regular.ttf"), 0).unwrap());
+        // Index 4 preserves numeric range shaping in exported tables.
+        faces.push(Face::from_slice(include_bytes!("../assets/Alexandria.ttf"), 0).unwrap());
         for weight in [300., 400., 500., 600., 700., 800., 900.] {
             let mut face = Face::from_slice(include_bytes!("../assets/Alexandria.ttf"), 0).unwrap();
             face.set_variations(&[rustybuzz::Variation {
@@ -295,9 +293,13 @@ impl Anchors {
         }
     }
 }
+pub(crate) const TITLE: f32 = 20.;
+pub(crate) const SECTION: f32 = 16.;
+pub(crate) const ITEM: f32 = 15.;
+pub(crate) const ACTION: f32 = 13.;
+pub(crate) const CAPTION: f32 = 12.;
 pub struct Board<'a> {
     pub(crate) anchors: Anchors,
-    pub font: usize,
     pub weight: usize,
     pub pdf: Option<crate::document::Canvas>,
     pub px: Pixmap,
@@ -378,7 +380,6 @@ impl<'a> Board<'a> {
             .filter(|p| p.width() == width && p.height() == height)
             .unwrap_or_else(|| Pixmap::new(width, height).unwrap());
         Self {
-            font: 0,
             weight: 1,
             pdf: None,
             px,
@@ -525,42 +526,41 @@ impl<'a> Board<'a> {
             None,
         )
     }
+    fn face_id(&self, wt: usize) -> usize {
+        if wt >= 3 || self.pdf.is_some() || self.weight == 1 {
+            return wt;
+        }
+        5 + ([0usize, 1, 2, 4, 5][self.weight.min(4)] + [0, 2, 1][wt]).min(6)
+    }
+    // Measure shaped Arabic, including the chosen weight, before breaking lines.
+    pub(crate) fn wrap_ui(&mut self, text: &str, w: f32, size: f32, bold: bool) -> Vec<String> {
+        let id = self.face_id(usize::from(bold));
+        let units = self.f.faces[id].units_per_em() as f32;
+        let mut lines = Vec::new();
+        for paragraph in text.lines() {
+            let mut line = String::new();
+            for word in paragraph.split_whitespace() {
+                if line.is_empty() {
+                    line.push_str(word);
+                    continue;
+                }
+                let next = format!("{line} {word}");
+                if self.f.shape(&next, id).width * size * self.zoom > w * units {
+                    lines.push(line);
+                    line = word.to_owned()
+                } else {
+                    line = next
+                }
+            }
+            lines.push(line);
+        }
+        lines
+    }
     pub fn text(&mut self, r: R, t: &str, sz: f32, color: u32, wt: usize, align: i8) {
         if !self.visible(r) || t.is_empty() || r.2 <= 0. || r.3 <= 0. {
             return;
         }
-        let ui = wt < 3 && self.pdf.is_none();
-        let weight = if ui { self.weight.min(4) } else { 1 };
-        let wt = if wt < 3 && self.font > 0 {
-            if self.font == 5 {
-                7
-            } else if weight == 0 || (wt == 0 && weight < 3) {
-                5
-            } else {
-                6
-            }
-        } else {
-            wt
-        };
-        let wt = if wt >= 5 && t.chars().any(|c| c.is_ascii_alphabetic()) {
-            4
-        } else {
-            wt
-        };
-        let mut stroke = 0.;
-        let wt = if ui && self.font == 0 && weight != 1 {
-            8 + ([0usize, 1, 2, 4, 5][weight] + [0, 2, 1][wt]).min(6)
-        } else {
-            if ui && self.font > 0 {
-                stroke = [0., 0., 0.33, 0.57, 0.88][weight];
-            }
-            wt
-        };
-        let color = if ui && weight == 0 && self.font > 0 {
-            crate::pages::mix(color, self.surface, 22)
-        } else {
-            color
-        };
+        let wt = self.face_id(wt);
         let n = t.lines().count().max(1) as f32;
         let height = r.3 / n;
         let face = &self.f.faces[wt];
@@ -568,17 +568,24 @@ impl<'a> Board<'a> {
         let middle = ((face.ascender() as f32 + face.descender() as f32) / 2.) / up;
         let mut paint = Paint::default();
         paint.set_color(col(color));
+        // A multi-line label uses a common size, even if a single line is long.
+        let mut sz = (sz * if wt == 3 { 1. } else { self.zoom }).min(height * 0.91);
+        if n > 1. {
+            for v in t.lines().filter(|v| !v.is_empty()) {
+                sz = sz.min(r.2 * up / self.f.shape(v, wt).width.max(1.));
+            }
+        }
         for (i, v) in t.lines().enumerate() {
             if v.is_empty() {
                 continue;
             }
             let mut line = self.f.shape(v, wt);
+            if n == 1. {
+                sz = sz.min(r.2 * up / line.width.max(1.));
+            }
             if self.pdf.is_some() {
                 Arc::make_mut(&mut line).glyphs.sort_by_key(|g| g.5);
             }
-            let sz = (sz * if wt == 3 { 1. } else { self.zoom })
-                .min(height * 0.91)
-                .min(r.2 * up / line.width.max(1.));
             let x = r.0
                 + match align {
                     1 => r.2 - line.width * sz / up,
@@ -589,20 +596,6 @@ impl<'a> Board<'a> {
             let k = self.scale * sz / up;
             if self.pdf.is_none() {
                 if let Some(run) = self.f.raster_line(&line, wt, k, color) {
-                    if stroke > 0. {
-                        let off = stroke * self.scale;
-                        let mut style = PixmapPaint::default();
-                        style.opacity = off.min(1.);
-                        style.quality = FilterQuality::Bilinear;
-                        self.px.draw_pixmap(
-                            (x * self.scale).round() as i32 + run.left,
-                            (y * self.scale).round() as i32 + run.top,
-                            run.pixels.as_ref(),
-                            &style,
-                            Transform::from_translate(off.max(1.), 0.),
-                            None,
-                        );
-                    }
                     self.px.draw_pixmap(
                         (x * self.scale).round() as i32 + run.left,
                         (y * self.scale).round() as i32 + run.top,
@@ -673,7 +666,7 @@ impl<'a> Board<'a> {
         self.mid(
             r.pad(4.),
             t,
-            13.,
+            ACTION,
             if active { WHITE } else { self.accent },
             true,
         );
@@ -702,14 +695,14 @@ impl<'a> Board<'a> {
                 25.,
             ),
             t,
-            15.,
+            ITEM,
             self.ink,
             true,
         );
         self.rt(
             R(r.0 + 36., r.1 + r.3 / 2. + 1., r.2 - 103., 21.),
             sub,
-            12.,
+            CAPTION,
             self.muted,
             false,
         );

@@ -5,10 +5,15 @@ tools=${APK_TOOLS:-$ANDROID_HOME/build-tools/35.0.0}
 ndk=${ANDROID_NDK_HOME:?}/toolchains/llvm/prebuilt/linux-x86_64/bin
 dir=$(mktemp -d)
 mkdir -p "$dir/assets/licenses" "$dir/lib"
-cp assets/*LICENSE* android/licenses/* "$dir/assets/licenses"
+cp assets/Alexandria-LICENSE.txt assets/Lucide-LICENSE.txt android/licenses/* "$dir/assets/licenses"
+cp assets/Alexandria.ttf "$dir/assets/"
+if [[ -n "${CP_VENDOR:-}" ]]; then
+ cp "$CP_VENDOR"/assets/licenses/{OR-Tools,absl,protobuf,re2,Eigen}.txt "$dir/assets/licenses/"
+fi
 platform=${ANDROID_JAR:-$ANDROID_HOME/platforms/android-35/android.jar}
-mkdir -p "$dir/classes"
-java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -bootclasspath "$platform" -d "$dir/classes" android/MainActivity.java
+mkdir -p "$dir/classes" "$dir/gensrc"
+"$tools/aapt" package -f -m -J "$dir/gensrc" -M android/AndroidManifest.xml -S android/res -I "$platform"
+java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -bootclasspath "$platform" -d "$dir/classes" android/*.java "$dir/gensrc/iq/school/timetable/R.java"
 "$tools/d8" --min-api 29 --lib "$platform" --output "$dir" "$dir/classes/iq/school/timetable/"*.class
 for arch in ${ABIS:-x86_64 arm64-v8a armeabi-v7a}; do
  case $arch in
@@ -18,13 +23,15 @@ for arch in ${ABIS:-x86_64 arm64-v8a armeabi-v7a}; do
  *) exit 2;;
  esac
  export RUSTFLAGS="-C linker=$ndk/${cc}29-clang -C link-arg=-Wl,-z,max-page-size=16384 -L native=$PWD/android/vendor/$arch"
- if [ ! -s "android/vendor/$arch/libjadwali_cpsat.so" ]; then
+ cpdir=android/vendor/$arch
+ if [[ -n "${CP_VENDOR:-}" ]]; then cpdir="$CP_VENDOR/lib/$arch"; export RUSTFLAGS="$RUSTFLAGS -L native=$cpdir"; fi
+ if [ ! -s "$cpdir/libjadwali_cpsat.so" ]; then
    echo "Build CP-SAT for $arch as described in native/README.md" >&2
    exit 1
  fi
  cargo build --offline --lib --release --locked --target "$target"
  mkdir -p "$dir/lib/$arch"
- cp target/"$target"/release/libjadwali.so android/vendor/"$arch"/libjadwali_highs.so android/vendor/"$arch"/libjadwali_cpsat.so "$dir/lib/$arch/"
+ cp "${CARGO_TARGET_DIR:-target}/$target"/release/libjadwali.so android/vendor/"$arch"/libjadwali_highs.so "$cpdir"/libjadwali_cpsat.so "$dir/lib/$arch/"
  "$ndk/llvm-readelf" --dyn-syms --wide "$dir/lib/$arch/libjadwali.so" | grep 'ANativeActivity_onCreate'
 done
 "$tools/aapt" package -f -M android/AndroidManifest.xml -S android/res -A "$dir/assets" -I "${ANDROID_JAR:-$ANDROID_HOME/platforms/android-35/android.jar}" -F "$dir/raw.apk"

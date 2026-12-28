@@ -78,6 +78,23 @@ public final class MainActivity extends NativeActivity implements Runnable,
                 .put("tables", tables).toString();
     }
 
+    public SearchService.Session startSearch() {
+        SearchService.Session session = SearchService.begin(this);
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            final android.content.SharedPreferences pref = getSharedPreferences("search",MODE_PRIVATE);
+            if (!pref.getBoolean("asked",false)) {
+                pref.edit().putBoolean("asked",true).apply();
+                runOnUiThread(new Runnable(){
+                    @Override public void run(){
+                        if (!isFinishing()&&!isDestroyed()) requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},116);
+                    }
+                });
+            }
+        }
+        return session;
+    }
+
     private String initialText, editorTitle, textResult;
     private int inputKind;
     private boolean night;
@@ -136,6 +153,8 @@ public final class MainActivity extends NativeActivity implements Runnable,
             editor.setInputType(kind);
             editor.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG_RTL);
         }
+        android.graphics.Typeface alex = android.graphics.Typeface.createFromAsset(getAssets(), "Alexandria.ttf");
+        editor.setTypeface(alex);
         editor.setText(initialText);
         initialText = null;
         editor.setSelection(editor.length());
@@ -148,7 +167,14 @@ public final class MainActivity extends NativeActivity implements Runnable,
         FrameLayout panelContent = new FrameLayout(builder.getContext());
         panelContent.setPadding(inset, inset / 2, inset, 0);
         panelContent.addView(editor,FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT);
-        dialog = builder.setTitle(editorTitle).setView(panelContent)
+        TextView heading = new TextView(builder.getContext());
+        heading.setText(editorTitle);
+        heading.setTextSize(18);
+        heading.setTextDirection(View.TEXT_DIRECTION_RTL);
+        heading.setTypeface(android.graphics.Typeface.create(alex, 700, false));
+        int headingInset = (int)(20 * getResources().getDisplayMetrics().density);
+        heading.setPadding(headingInset, headingInset, headingInset, 0);
+        dialog = builder.setCustomTitle(heading).setView(panelContent)
                 .setPositiveButton(inputKind == 4 ? "بحث" : "تم", this)
                 .setNegativeButton("إلغاء", this).create();
         dialog.setOnDismissListener(this);
@@ -164,6 +190,8 @@ public final class MainActivity extends NativeActivity implements Runnable,
         int accent = night ? 0xffbcb9ff : 0xff5146d9;
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(accent);
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(accent);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTypeface(alex);
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTypeface(alex);
         editor.requestFocus();
     }
 
@@ -219,6 +247,11 @@ public final class MainActivity extends NativeActivity implements Runnable,
             return null;
         }
         return text == null ? null : text.toString();
+    }
+
+    @Override protected synchronized void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (Intent.ACTION_VIEW.equals(intent.getAction())) result = intent.getData();
     }
 
     @Override protected synchronized void onActivityResult(int request, int status, Intent data) {

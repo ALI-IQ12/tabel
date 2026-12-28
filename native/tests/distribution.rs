@@ -216,6 +216,7 @@ fn every_engine_enforces_subject_and_teacher_bans_and_pinned_time() {
         cap: 1,
         morning: 1,
         code: String::new(),
+        bans: vec![(1, Some(0), Some(1))],
         blocked: vec![0],
     });
     a.classes.push(Class {
@@ -259,7 +260,7 @@ fn every_engine_enforces_subject_and_teacher_bans_and_pinned_time() {
         assert!(result
             .lessons
             .iter()
-            .all(|l| l.k != 2 && l.k % 16 != 0 && l.k / 16 != 2));
+            .all(|l| l.k != 2 && l.k != 17 && l.k % 16 != 0 && l.k / 16 != 2));
         for day in [0, 1, 3, 4] {
             let count = result.lessons.iter().filter(|l| l.k / 16 == day).count();
             assert!((1..=2).contains(&count), "{name}, day {day}");

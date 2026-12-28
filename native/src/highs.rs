@@ -156,7 +156,7 @@ fn run(
             for &d in &a.days {
                 let dayoffset = columns.len();
                 for p in 0..a.period_limit(c, d) {
-                    if a.subjects[s].blocked.contains(&p) {
+                    if a.subjects[s].forbidden(c, d, p) {
                         continue;
                     }
                     let k = d * 16 + p;
@@ -482,6 +482,36 @@ mod test {
             assert!(result.lessons.contains(&pin));
             assert!(conflicts(&result, false).is_empty());
         }
+    }
+    #[test]
+    fn native_models_obey_day_class_and_combined_bans() {
+        let mut a = School::sample();
+        a.lessons.clear();
+        a.days = vec![0, 1];
+        a.periods = 2;
+        a.times.clear();
+        a.classes.truncate(1);
+        a.classes[0].goals.fill(0);
+        a.classes[0].goals[3] = 1;
+        a.classes[0].limits.fill(2);
+        for t in &mut a.teachers {
+            t.classes.clear();
+        }
+        a.subjects[3].bans = vec![(0, None, Some(0)), (1, Some(0), None)];
+        for cp in [false, true] {
+            let job = if cp {
+                Job::cp_sat(a.clone(), vec![], 5000, 2)
+            } else {
+                Job::start(a.clone(), 5000, 0)
+            };
+            let out = job.unwrap().wait().expect("one slot remains");
+            assert_eq!(out.lessons.len(), 1);
+            assert_eq!(out.lessons[0].k, 16);
+            assert!(conflicts(&out, false).is_empty());
+        }
+        a.subjects[3].bans.push((0, Some(0), Some(1)));
+        assert!(Job::start(a.clone(), 5000, 0).unwrap().wait().is_none());
+        assert!(Job::cp_sat(a, vec![], 5000, 3).unwrap().wait().is_none());
     }
     #[test]
     fn native_ip() {

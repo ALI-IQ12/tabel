@@ -69,6 +69,10 @@ pub struct Subject {
     pub icon: usize,
     pub cap: usize,
     pub blocked: Vec<usize>,
+    /// Each entry is a period, optional section and optional weekday.
+    /// Rules with neither scope stay in blocked for old backup compatibility.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bans: Vec<SubjectBan>,
     #[serde(default)]
     pub code: String,
     #[serde(alias = "early", deserialize_with = "morning_level")]
@@ -142,8 +146,6 @@ pub struct Store {
     pub shortcuts: Vec<usize>,
     #[serde(default)]
     pub collapsed: bool,
-    #[serde(default)]
-    pub font: usize,
     #[serde(default = "normal_weight")]
     pub font_weight: usize,
     #[serde(default = "default_scale")]
@@ -225,7 +227,6 @@ impl Default for Store {
             shortcuts: default_shortcuts(),
             collapsed: false,
             scale: 100,
-            font: 0,
             font_weight: normal_weight(),
             auto: false,
             no_stats: false,
@@ -233,6 +234,22 @@ impl Default for Store {
             weights: default_weights(),
             studio: Default::default(),
             compact: false,
+        }
+    }
+}
+pub type SubjectBan = (usize, Option<usize>, Option<usize>);
+impl Subject {
+    pub fn forbidden(&self, c: usize, d: usize, p: usize) -> bool {
+        self.blocked.contains(&p)
+            || self.bans.iter().any(|&(q, cl, day)| {
+                q == p && cl.is_none_or(|v| v == c) && day.is_none_or(|v| v == d)
+            })
+    }
+    pub fn selected(&self, ban: SubjectBan) -> bool {
+        if ban.1.is_none() && ban.2.is_none() {
+            self.blocked.contains(&ban.0)
+        } else {
+            self.bans.contains(&ban)
         }
     }
 }
@@ -342,6 +359,7 @@ impl School {
                 name: n.to_string(),
                 icon: i,
                 blocked: vec![],
+                bans: vec![],
                 cap: if i < 2 { 2 } else { 1 },
                 morning: if i < 2 { 2 } else { 1 },
                 code: String::new(),
@@ -604,11 +622,14 @@ impl School {
                 .iter()
                 .any(|&d| cl.flexible[d] && cl.limits[d] < 6)
             && self.open_days(c, s).len() == self.days.len()
-            && (0..5).any(|p| !sub.blocked.contains(&p))
             && self
                 .days
                 .iter()
-                .any(|&d| (5..=6).any(|p| self.cap(c, d) > p && !sub.blocked.contains(&p)))
+                .any(|&d| (0..5.min(self.cap(c, d))).any(|p| !sub.forbidden(c, d, p)))
+            && self
+                .days
+                .iter()
+                .any(|&d| (5..=6).any(|p| self.cap(c, d) > p && !sub.forbidden(c, d, p)))
     }
     pub fn rule(&self, c: usize, s: usize) -> (usize, Vec<usize>) {
         let open = self.open_days(c, s);
@@ -623,7 +644,18 @@ impl School {
         } else {
             self.subjects[s].cap
         };
-        (cap, if g >= 5 { open } else { vec![] })
+        // Only a teacher's entire day off relaxes the repeat limit. A
+        // subject-wide day ban suppresses compulsory coverage on that day.
+        let required = if g >= 5 {
+            open.into_iter()
+                .filter(|&d| {
+                    (0..self.period_limit(c, d)).any(|p| !self.subjects[s].forbidden(c, d, p))
+                })
+                .collect()
+        } else {
+            vec![]
+        };
+        (cap, required)
     }
     pub fn verify(&self) -> bool {
         let (nc, ns, nt) = (self.classes.len(), self.subjects.len(), self.teachers.len());
@@ -659,6 +691,13 @@ impl School {
                     && (1..=3).contains(&s.morning)
                     && (1..=12).contains(&s.cap)
                     && s.blocked.iter().all(|&p| p < 12)
+                    && s.bans.len() <= (nc + 1) * 8 * 12
+                    && s.bans.iter().all(|&(p, c, d)| {
+                        p < 12
+                            && (c.is_some() || d.is_some())
+                            && c.is_none_or(|v| v < nc)
+                            && d.is_none_or(|v| v < 7)
+                    })
             })
             && self.teachers.iter().all(|t| {
                 t.load <= 84
@@ -729,6 +768,19 @@ impl School {
                     }
                 } else {
                     self.classes.remove(id);
+                    for subject in &mut self.subjects {
+                        subject.bans.retain_mut(|(_, c, _)| {
+                            if let Some(i) = c {
+                                if *i == id {
+                                    return false;
+                                }
+                                if *i > id {
+                                    *i -= 1;
+                                }
+                            }
+                            true
+                        })
+                    }
                 }
                 for t in &mut self.teachers {
                     if !t.allowed.is_empty() || (!sub && t.classes.as_slice() == [id]) {
