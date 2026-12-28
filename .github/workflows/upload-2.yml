@@ -1,0 +1,33 @@
+name: Verify and attach signed Jadwali 2.0 to its release draft
+on:
+  push:
+    branches: [jadwali-release-asset-2.0]
+permissions:
+  contents: write
+jobs:
+  attach:
+    if: github.repository == 'ALI-IQ12/tabel'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify signed APK and attach it to the matching 2.0 draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Jadwali-School-v2.0.apk
+          digest=5759be336810006275b200ebea8379a6da7501a20b6c3c0df097d8bece847453
+          echo "$digest  $apk" | sha256sum --check
+          tools=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -1)
+          if test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"; then tools="$ANDROID_HOME/build-tools/35.0.0/apksigner"; fi
+          "$tools" verify --verbose --print-certs "$apk" | tee signers.txt
+          grep -Fi 'certificate SHA-256 digest: 235e3fb10e2ec7112eff80f1ec50dcc92f6caf6c17943cb98be6cf7805e4a541' signers.txt
+          "$(dirname "$tools")/aapt" dump badging "$apk" > manifest.txt
+          grep -F "package: name='iq.school.timetable' versionCode='122' versionName='2.0'" manifest.txt
+          endpoint="repos/$GITHUB_REPOSITORY/releases/501539751"
+          gh api "$endpoint" | jq -e '.draft and .tag_name == "v2.0" and .target_commitish == "1acedb6c1976c2942b6f5fe6711dc2a9435e3da4" and (.assets | length == 0)'
+          gh release upload v2.0 "$apk" --repo "$GITHUB_REPOSITORY"
+          gh api "$endpoint" | jq -e --arg digest "sha256:$digest" '.draft and .assets[0].name == "Jadwali-School-v2.0.apk" and .assets[0].state == "uploaded" and .assets[0].digest == $digest'
