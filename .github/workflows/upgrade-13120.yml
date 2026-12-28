@@ -25,29 +25,62 @@ jobs:
         run: |
           set -eu
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-          image='system-images;android-33;google_apis;x86_64'
-          sudo chmod 666 /dev/kvm
-          sdkmanager --install "$image" >/dev/null
-          echo no | avdmanager create avd -n school -k "$image" --device pixel_2 > /dev/null
-          emulator -avd school -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -no-metrics -memory 2048 > "$RUNNER_TEMP/device.log" 2>&1 &
-          trap 'adb emu kill || true' EXIT
-          timeout 210 adb wait-for-device || { tail -30 "$RUNNER_TEMP/device.log"; exit 1; }
-          for n in $(seq 1 100); do
-            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
-            sleep 2
+          if [ ! -w /dev/kvm ]; then sudo setfacl -m u:"$USER":rw /dev/kvm; fi
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "platform-tools" "system-images;android-30;default;x86_64" >/dev/null
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd120"
+          mkdir -p "$ANDROID_AVD_HOME/jadwali120.avd"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo "path=$ANDROID_AVD_HOME/jadwali120.avd" > "$ANDROID_AVD_HOME/jadwali120.ini"
+          echo 'target=android-30' >> "$ANDROID_AVD_HOME/jadwali120.ini"
+          cat > "$ANDROID_AVD_HOME/jadwali120.avd/config.ini" <<'INI'
+          AvdId=jadwali120
+          avd.ini.displayname=jadwali120
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          hw.cpu.ncore=2
+          hw.ramSize=2304
+          hw.lcd.width=720
+          hw.lcd.height=1560
+          hw.lcd.density=300
+          hw.mainKeys=no
+          hw.keyboard=yes
+          image.sysdir.1=system-images/android-30/default/x86_64/
+          disk.dataPartition.size=4294967296
+          tag.id=default
+          tag.display=Default
+          target=android-30
+          vm.heapSize=384
+          INI
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+      - name: Verify installation, foreground activity and persistent process
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" @jadwali120 -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader -feature -Vulkan -camera-back none -camera-front none -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..80}; do
+            if ! kill -0 "$pid" 2>/dev/null; then tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; fi
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; then break; fi
+            sleep 3
           done
-          adb shell wm dismiss-keyguard
+          test "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1
+          adb shell input keyevent 82
+          adb shell cmd connectivity airplane-mode enable
+          test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
           package=iq.school.timetable
           for version in 18 20; do
             apk="Jadwali-School-v1.31.$version.apk"
-            adb install -r "$apk"
+            timeout 100 adb install -r --no-streaming "$apk"
             adb shell dumpsys package "$package" > "$RUNNER_TEMP/pkg"
             grep -F "versionName=1.31.$version" "$RUNNER_TEMP/pkg"
             adb shell am start -W -n "$package/.MainActivity" | tee "$RUNNER_TEMP/start"
             grep 'Status: ok' "$RUNNER_TEMP/start"
             sleep 5
             adb shell pidof "$package"
-            adb shell dumpsys activity activities | grep 'ResumedActivity.*iq.school.timetable'
+            adb shell dumpsys activity activities > "$RUNNER_TEMP/activities"
+            grep -E '(mResumedActivity|topResumedActivity|ResumedActivity).*iq.school.timetable' "$RUNNER_TEMP/activities"
             adb shell am force-stop "$package"
           done
           adb shell am start -W -n "$package/.MainActivity"
