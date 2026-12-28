@@ -2,13 +2,16 @@
 //! binary for each class × subject × time × teacher combination. Here, two
 //! lesson options share a pool only when they have the same time AND exactly
 //! the same available, qualified teachers after applying locks and bans.
+//! For overlapping lists we first use exact matching by period.
+//! If its subset family gets too large, keep the original formulation.
 //! For a pool P, sum(selected lessons) + sum(unused teachers) = |P|.
 //! Every selected lesson can therefore be matched to a distinct selected
 //! teacher. Teacher limits couple the pools and the different times.
 //! All coefficients remain +1, including for the Android CP-SAT bridge.
 use super::*;
+mod matching;
 
-pub(super) fn use_pools(a: &School) -> bool {
+pub(crate) fn use_pools(a: &School) -> bool {
     a.classes.iter().enumerate().any(|(c, cl)| {
         cl.goals.iter().enumerate().any(|(s, &g)| {
             g > 0
@@ -54,6 +57,20 @@ pub(super) fn solve(
     started: std::time::Instant,
     millis: i32,
     nodes: i32,
+) -> Result<School, Stop> {
+    match build(a, warm, engine, started, millis, nodes, true) {
+        Err(Stop::Size) => build(a, warm, engine, started, millis, nodes, false),
+        result => result,
+    }
+}
+fn build(
+    a: &School,
+    warm: &HashSet<Lesson>,
+    engine: &Engine,
+    started: std::time::Instant,
+    millis: i32,
+    nodes: i32,
+    matching: bool,
 ) -> Result<School, Stop> {
     let mut cells = BTreeMap::new();
     let mut busy = HashSet::new();
@@ -148,25 +165,39 @@ pub(super) fn solve(
     }
     let mut staff = Rows::default();
     let mut pools = Vec::with_capacity(groups.len());
-    for ((k, teachers), mut idx) in groups {
-        let offset = lower.len();
-        if offset + teachers.len() > 30000 {
-            return Err(Stop::Size);
+    let periods = if matching {
+        Some(matching::hall(
+            groups,
+            a,
+            &mut matrix,
+            &mut staff,
+            &mut lower,
+        )?)
+    } else {
+        for ((k, teachers), mut idx) in groups {
+            let offset = lower.len();
+            if offset + teachers.len() > 30000 {
+                return Err(Stop::Size);
+            }
+            let lessons = idx.len();
+            for &t in &teachers {
+                let j = lower.len() as i32;
+                staff.teacher(a, t, k, j);
+                lower.push(0.);
+                idx.push(j);
+            }
+            matrix.bound(&idx, teachers.len(), teachers.len())?;
+            idx.truncate(lessons);
+            pools.push((idx, teachers, offset));
         }
-        let lessons = idx.len();
-        for &t in &teachers {
-            let j = lower.len() as i32;
-            staff.teacher(a, t, k, j);
-            lower.push(0.);
-            idx.push(j);
-        }
-        matrix.bound(&idx, teachers.len(), teachers.len())?;
-        idx.truncate(lessons);
-        pools.push((idx, teachers, offset));
-    }
+        None
+    };
     // Transform bounds on teaching assignments to bounds on their complements.
     let exact = a.teachers.iter().all(|t| t.load > 0)
         && a.teachers.iter().map(|t| t.load).sum::<usize>() == a.want();
+    if matching && exact {
+        matching::tighten(a, &mut staff)?;
+    }
     for (key, (min, max, idx)) in staff.map {
         let min = if exact && matches!(key, Key::Week(_)) {
             max
@@ -177,6 +208,9 @@ pub(super) fn solve(
             return Err(Stop::Infeasible);
         }
         matrix.bound(&idx, idx.len().saturating_sub(max), idx.len() - min)?;
+    }
+    if let Some(periods) = &periods {
+        matching::occupancy(a, &mut matrix, periods, &options)?;
     }
     matrix.start.push(matrix.index.len() as i32);
     let answer = invoke(
@@ -198,6 +232,9 @@ pub(super) fn solve(
     let mut result = a.clone();
     result.approved = false;
     result.lessons.clear();
+    if let Some(periods) = periods {
+        matching::decode(periods, &answer, &options, &preferred, &mut result)?;
+    }
     for (idx, teachers, offset) in pools {
         let mut selected = teachers
             .into_iter()

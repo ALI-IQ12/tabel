@@ -76,7 +76,7 @@ pub(crate) struct Availability {
     sole: [u16; 7],
     required: usize,
 }
-fn usable(teacher: &Teacher, mask: u16) -> usize {
+pub(crate) fn usable(teacher: &Teacher, mask: u16) -> usize {
     // Earliest-first fits the maximum number in each uninterrupted run.
     let (mut n, mut run) = (0, 0);
     for p in 0..12 {

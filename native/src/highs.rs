@@ -4,6 +4,7 @@
 //! Hard pins are fixed bounds. The incumbent is a hint, not a constraint.
 mod layout;
 mod pools;
+pub(crate) use pools::use_pools as pools_available;
 mod quality;
 use crate::{
     model::*,

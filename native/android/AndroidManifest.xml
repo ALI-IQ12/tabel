@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="iq.school.timetable" android:versionCode="120" android:versionName="1.31.21-preview.3">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="iq.school.timetable" android:versionCode="121" android:versionName="1.31.21-preview.4">
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>

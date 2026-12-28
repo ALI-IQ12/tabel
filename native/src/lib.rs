@@ -593,9 +593,17 @@ impl App {
         // Alternate full-model passes until the live deadline. Rust keeps
         // exploring in parallel; at most one additional math worker is active.
         let cp = self.highs_runs > self.cp_runs;
+        let reverse_retry = !cp && self.highs_runs == 1 && highs::pools_available(&model);
         if round > 0 {
             let mut seed = self.seed.wrapping_add((round * 733) as u32);
-            solver::shuffle(&mut model.days, &mut seed);
+            // A different column order can avoid expensive symmetric branches.
+            // Keep actual day ids (and every ban/lock) intact. The UI restores
+            // school order when it receives the solution.
+            if reverse_retry {
+                model.days.reverse();
+            } else {
+                solver::shuffle(&mut model.days, &mut seed);
+            }
             if !cp && self.highs_runs % 2 == 0 {
                 warm.retain(|l| l.lock);
             }
@@ -614,7 +622,7 @@ impl App {
                 model,
                 warm,
                 ms,
-                if self.highs_runs % 2 == 1 {
+                if self.highs_runs % 2 == 1 && !reverse_retry {
                     highs::Goal::Retry
                 } else {
                     highs::Goal::Feasible {

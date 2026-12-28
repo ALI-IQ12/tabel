@@ -461,3 +461,34 @@ fn primary_legacy_schoolwide_seven_is_not_a_per_class_override() {
         assert!(!preflight(&school).is_empty());
     }
 }
+
+#[test]
+fn availability_is_measured_in_each_sections_real_periods() {
+    let mut a = School::sample();
+    a.periods = 7;
+    a.times.clear();
+    a.lessons.clear();
+    a.classes[1].explicit_limits = true;
+    a.classes[1].limits[1] = 7;
+    for cl in &mut a.classes {
+        cl.goals.fill(0);
+    }
+    a.classes[0].goals[1] = 5;
+    a.classes[1].goals[1] = 5;
+    a.subjects[1].cap = 1;
+    a.subjects[1].blocked = vec![0];
+    a.teachers[1].off = (16..22).collect();
+    // Monday's seventh period is real only in the second section.
+    assert_eq!(a.rule(0, 1), (5, vec![0, 2, 3, 4]));
+    assert_eq!(a.rule(1, 1), (1, vec![0, 1, 2, 3, 4]));
+    assert!(preflight(&a).is_empty());
+    // The teacher is now present, but only when the subject is blocked.
+    // A partial absence must not silently relax coverage or daily limits.
+    a.teachers[1].off.remove(0);
+    assert_eq!(a.rule(0, 1), (1, vec![0, 1, 2, 3, 4]));
+    assert!(preflight(&a).iter().any(|msg| msg.contains("الاثنين")));
+    a.teachers[1].off.clear();
+    a.classes[0].limits[1] = 0;
+    a.classes[0].explicit_limits = true;
+    assert_eq!(a.rule(0, 1), (1, vec![0, 2, 3, 4]));
+}

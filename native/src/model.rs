@@ -632,9 +632,13 @@ impl School {
             .iter()
             .copied()
             .filter(|&d| {
-                ts.is_empty()
+                // A longer day in a different section cannot make a teacher
+                // available here. A school closure is not teacher leave.
+                let periods = self.period_limit(c, d);
+                periods == 0
+                    || ts.is_empty()
                     || ts.iter().any(|&t| {
-                        (0..self.periods).any(|p| self.teachers[t].available(c, s, d * 16 + p))
+                        (0..periods).any(|p| self.teachers[t].available(c, s, d * 16 + p))
                     })
             })
             .collect()
