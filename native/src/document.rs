@@ -673,11 +673,11 @@ pub(crate) fn trial_grid(
                 )
             }
             if !print {
-                if let Some(l) = v.lesson {
+                if let Some(action) = v.touch_action() {
                     let lx = cell.0.max(left);
                     let end = (cell.0 + cw).min(left + avail);
                     if end > lx {
-                        b.hit(R(lx, y, end - lx, ch), format!("cell:{}:{}", l.c, l.k))
+                        b.hit(R(lx, y, end - lx, ch), action)
                     }
                 }
             }

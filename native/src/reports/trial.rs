@@ -99,7 +99,8 @@ pub fn pages(a: &School, opt: &Options) -> Vec<Page> {
                             (index, row)
                         };
                         let lesson = lookup.get(&(c, day * 16 + k)).copied();
-                        let mut cell = Cell::lesson(a, lesson, if pair { 0 } else { 2 });
+                        let mut cell =
+                            Cell::slot(a, c, day * 16 + k, lesson, if pair { 0 } else { 2 });
                         if let Some(l) = lesson {
                             let (fg, bg) =
                                 crate::pages::lesson_colors(&a.subjects[l.s], 0xffffff, false);
@@ -110,7 +111,7 @@ pub fn pages(a: &School, opt: &Options) -> Vec<Page> {
                         }
                         line.push(cell);
                         if pair {
-                            line.push(Cell::lesson(a, lesson, 1))
+                            line.push(Cell::slot(a, c, day * 16 + k, lesson, 1))
                         }
                     }
                     p.rows.push(line)

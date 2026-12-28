@@ -1894,14 +1894,8 @@ impl App {
                         self.swap = None;
                         return Ok(());
                     }
-                    let mut first = a.at(c, k).ok_or("الحصة غير موجودة")?;
-                    first.k = y;
-                    let mut add = vec![first];
-                    if let Some(mut other) = a.at(c, y) {
-                        other.k = k;
-                        add.push(other)
-                    }
-                    check_change(a, &[(c, k), (c, y)], &add)?;
+                    let first = a.at(c, k).ok_or("الحصة غير موجودة")?;
+                    let add = checked_move(a, first, y)?;
                     if par(0) == "cell" {
                         self.modal = format!("confirmmove:{c}:{y}");
                         return Ok(());

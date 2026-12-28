@@ -581,37 +581,37 @@ impl Native {
     }
 }
 impl Native {
-    pub(crate) fn swap_targets(&self) -> Vec<usize> {
-        let Some((c, k)) = self.app.swap else {
-            return vec![];
-        };
+    pub(crate) fn refresh_targets(&mut self) {
+        self.targets.clear();
+        self.lift_targets.clear();
+        let Some((c, k)) = self.app.swap else { return };
         let a = self.app.a();
-        let Some(src) = a.at(c, k) else { return vec![] };
-        let mut targets = vec![];
+        let Some(src) = a.at(c, k).filter(|l| !l.lock) else {
+            return;
+        };
+        // A single scratch school suffices. Restore the subject after each
+        // trial: lifting even one period can affect its daily coverage rule.
+        let mut trial = None;
+        let sub = &a.subjects[src.s];
         for &day in &a.days {
-            for period in 0..a.periods {
+            for period in 0..a.period_limit(c, day) {
                 let pos = day * 16 + period;
                 if pos == k {
                     continue;
                 }
-                let second = a.at(c, pos);
-                if second.is_none()
-                    && (self.app.page == "reports"
-                        || self.app.mode == "teacher"
-                        || period >= a.period_limit(c, day))
-                {
-                    continue;
-                }
-                let mut pair = vec![Lesson { k: pos, ..src }];
-                if let Some(other) = second {
-                    pair.push(Lesson { k, ..other });
-                }
-                if check_change(a, &[(c, k), (c, pos)], &pair).is_ok() {
-                    targets.push(pos);
+                if sub.forbidden(c, day, period) {
+                    let tmp = trial.get_or_insert_with(|| a.clone());
+                    if tmp.subjects[src.s].lift(c, day, period)
+                        && checked_move(tmp, src, pos).is_ok()
+                    {
+                        self.lift_targets.push(pos);
+                    }
+                    tmp.subjects[src.s].clone_from(sub);
+                } else if checked_move(a, src, pos).is_ok() {
+                    self.targets.push(pos);
                 }
             }
         }
-        targets
     }
     pub(crate) fn alternatives(&self) -> Vec<Lesson> {
         let Some((c, k)) = self.app.swap else {

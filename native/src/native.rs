@@ -53,6 +53,7 @@ pub struct Native {
     pub(crate) report_undo: bool,
     pub(crate) quick: Option<crate::quick::Quick>,
     pub(crate) targets: Vec<usize>,
+    pub(crate) lift_targets: Vec<usize>,
     pub(crate) review_data: Option<review::Review>,
     pub(crate) old_scroll: (f32, f32),
     pub(crate) hits: Vec<(R, String)>,
@@ -236,7 +237,7 @@ impl Native {
             return;
         }
         if self.app.swap != prev.3 {
-            self.targets = self.swap_targets();
+            self.refresh_targets();
         }
         if matches!(act, "fresh" | "applyimport") && self.emergency.is_none() {
             self.emergency = self
@@ -533,6 +534,7 @@ impl Native {
                     "model" => {
                         o.model = num(val).clamp(1, 6);
                         self.app.swap = None;
+                        self.refresh_targets();
                         self.app.swap_mode = false;
                     }
                     "paper" => o.paper = num(val).min(2),
@@ -586,6 +588,7 @@ impl Native {
                 self.y = 0.;
                 self.x = 0.;
                 self.app.swap = None;
+                self.refresh_targets();
                 self.app.swap_mode = false;
             }
             "preview" => {
@@ -641,7 +644,14 @@ impl Native {
                 let pair = self.app.swap;
                 self.event("close", "");
                 self.app.swap = pair;
-                self.targets = self.swap_targets();
+                self.refresh_targets();
+            }
+            "cell"
+                if self.app.modal.is_empty()
+                    && self.app.swap.is_some_and(|(c, _)| c == num(k))
+                    && self.lift_targets.contains(&num(val)) =>
+            {
+                self.offer_lift(num(val));
             }
             "cell" if self.app.page == "week" && self.app.swap.is_some() => {
                 self.event(cmd, "");
@@ -654,7 +664,10 @@ impl Native {
                 if self.app.swap.is_none() {
                     self.app.swap_mode = true;
                     self.event(cmd, "");
-                    if self.app.swap.is_some() && self.targets.is_empty() {
+                    if self.app.swap.is_some()
+                        && self.targets.is_empty()
+                        && self.lift_targets.is_empty()
+                    {
                         self.message("لا توجد حصص متاحة للتبديل")
                     }
                 } else {

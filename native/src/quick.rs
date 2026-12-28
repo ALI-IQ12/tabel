@@ -5,12 +5,13 @@ use crate::{render::*, reports::ar, *};
 #[derive(Clone, Copy)]
 pub(crate) enum Quick {
     Options(Lesson),
+    Destination(Lesson, usize, Option<Lesson>),
     Preview(Lesson, Option<MoveSuggestion>),
 }
 impl Quick {
     fn source(self) -> Lesson {
         match self {
-            Self::Options(l) | Self::Preview(l, _) => l,
+            Self::Options(l) | Self::Destination(l, ..) | Self::Preview(l, _) => l,
         }
     }
 }
@@ -64,7 +65,76 @@ impl Native {
         banned(src.s).then_some(src.s)
     }
 
+    pub(crate) fn offer_lift(&mut self, dest: usize) {
+        let Some((c, k)) = self.app.swap else { return };
+        let a = self.app.a();
+        let Some(src) = a.at(c, k) else { return };
+        self.quick = Some(Quick::Destination(src, dest, a.at(c, dest)));
+    }
+
+    fn lift_destination(
+        &mut self,
+        src: Lesson,
+        dest: usize,
+        other: Option<Lesson>,
+        move_now: bool,
+    ) -> Res {
+        let c = src.c;
+        let a = self.app.a();
+        if self.app.swap != Some((c, src.k))
+            || a.at(c, src.k) != Some(src)
+            || a.at(c, dest) != other
+            || !self.lift_targets.contains(&dest)
+        {
+            return Err("تغيّرت الحصة أو الوجهة. اختر الحصة من جديد.".into());
+        }
+        // Commit the exception and optional move in one undoable operation.
+        // Re-check both directions against the current state before writing.
+        let mut next = self.app.db.clone();
+        let a = &mut next.school;
+        if !a.subjects[src.s].lift(c, dest / 16, dest % 16) {
+            return Err("تغيّر منع المادة. اختر الوجهة مجددًا.".into());
+        }
+        let add = checked_move(a, src, dest)?;
+        if move_now {
+            a.lessons
+                .retain(|l| l.c != c || (l.k != src.k && l.k != dest));
+            a.lessons.extend(add);
+        }
+        a.approved = false;
+        if !a.verify() {
+            return Err("تعذّر التحقق من التعديل.".into());
+        }
+        let msg = match (move_now, other) {
+            (false, _) => "رُفع المنع لهذه الخانة فقط. بقيت الحصة في مكانها.",
+            (true, None) => "رُفع المنع لهذه الخانة ونُقلت الحصة.",
+            (true, Some(_)) => "رُفع المنع لهذه الخانة وتبدّلت الحصتان.",
+        };
+        self.app.commit(next, msg);
+        if !move_now {
+            self.app.swap = Some((c, src.k));
+        }
+        self.refresh_targets();
+        self.report_undo = self.app.page == "reports";
+        self.message(msg);
+        Ok(())
+    }
+
     pub(crate) fn quick_action(&mut self, cmd: &str) {
+        if let Some(Quick::Destination(src, dest, other)) = self.quick {
+            if cmd.is_empty() {
+                return;
+            }
+            self.quick = None;
+            if matches!(cmd, "lift-and-move" | "lift-only") {
+                if let Err(error) = self.lift_destination(src, dest, other, cmd == "lift-and-move")
+                {
+                    self.refresh_targets();
+                    self.message(&error);
+                }
+            }
+            return;
+        }
         if !self.full_school_report() {
             self.quick = None;
             return;
@@ -111,7 +181,7 @@ impl Native {
                 let message = format!("رُفع منع {} لهذه الشعبة والفترة فقط", a.subjects[s].name);
                 self.app.commit(next, &message);
                 self.app.swap = pair;
-                self.targets = self.swap_targets();
+                self.refresh_targets();
                 self.report_undo = true;
                 self.message(&message);
             }
@@ -125,7 +195,7 @@ impl Native {
                 self.app.swap = Some((l.c, l.k));
                 self.event(&format!("move:{}:{}", l.c, plan.dest), "");
                 if self.app.swap.is_some() {
-                    self.targets = self.swap_targets();
+                    self.refresh_targets();
                 } else if plan.partner.is_none() && self.report_undo {
                     self.message("نُقلت الحصة وتحدّث الجدول.");
                 }
@@ -141,6 +211,7 @@ impl Native {
         let x = (b.w - w) * 0.5;
         let h = match menu {
             Quick::Options(_) => 307.,
+            Quick::Destination(..) => 369.,
             Quick::Preview(..) => 373.,
         };
         let unit = (b.h / h).min(1.);
@@ -158,9 +229,64 @@ impl Native {
         b.hit(close, "quick-close");
         let title = match menu {
             Quick::Options(_) => "خيارات الحصة",
+            Quick::Destination(..) => "منع المادة في الوجهة",
             _ => "اقتراح محرك التوزيع",
         };
         b.rt(r(62., 8., w - 82., 44.), title, 18., b.ink, true);
+        if let Quick::Destination(_, dest, partner) = menu {
+            let (fg, bg) = if b.dark {
+                (0xffbf72, 0x341e09)
+            } else {
+                (0x934509, 0xfff1df)
+            };
+            b.fill(r(16., 58., w - 32., 85.), 15., bg);
+            b.rt(
+                r(27., 64., w - 54., 34.),
+                &format!("{} · {}", a.subjects[l.s].name, a.classes[l.c].name),
+                15.,
+                fg,
+                true,
+            );
+            b.rt(
+                r(27., 100., w - 54., 32.),
+                &format!("ممنوعة يوم {} في الحصة {}", DAYS[dest / 16], NUM[dest % 16]),
+                13.,
+                fg,
+                false,
+            );
+            let detail = partner.map_or_else(
+                || "الوجهة فارغة".to_owned(),
+                |p| format!("التبديل مع {}", a.subjects[p.s].name),
+            );
+            b.mid(r(16., 146., w - 32., 32.), &detail, 13., b.ink, true);
+            b.mid(
+                r(16., 176., w - 32., 29.),
+                "يُرفع المنع لهذه الشعبة واليوم والحصة فقط",
+                12.,
+                b.muted,
+                false,
+            );
+            b.btn(
+                r(16., 214., w - 32., 48.),
+                if partner.is_some() {
+                    "رفع المنع والتبديل"
+                } else {
+                    "رفع المنع والنقل"
+                },
+                "lift-and-move",
+                true,
+            );
+            b.btn(
+                r(16., 270., w - 32., 45.),
+                "رفع المنع فقط",
+                "lift-only",
+                false,
+            );
+            let cancel = r(16., 318., w - 32., 45.);
+            b.mid(cancel, "إلغاء", 14., b.accent, true);
+            b.hit(cancel, "quick-close");
+            return;
+        }
         let (fg, bg) = self.card_colors(b, l, false);
         b.fill(r(16., 59., w - 32., 76.), 15., bg);
         b.rt(
@@ -183,6 +309,7 @@ impl Native {
             false,
         );
         match menu {
+            Quick::Destination(..) => unreachable!(),
             Quick::Options(_) => {
                 if let Some(s) = self.restricted_subject(l) {
                     b.btn(
@@ -484,5 +611,140 @@ mod tests {
         assert_eq!(reload.app.db.scale, 115);
         reload.dispatch("reset-size");
         assert_eq!(reload.app.db.scale, 90);
+    }
+    fn destination_case(model: usize, occupied: bool) -> Native {
+        let mut ui = Native::with_test_school();
+        let a = &mut ui.app.db.school;
+        a.lessons = vec![Lesson {
+            c: 0,
+            k: 1,
+            s: 3,
+            t: 3,
+            lock: false,
+        }];
+        if occupied {
+            a.lessons.push(Lesson {
+                c: 0,
+                k: 0,
+                s: 4,
+                t: 4,
+                lock: false,
+            });
+        }
+        a.subjects[3].blocked.push(0);
+        a.subjects[3].bans.push((0, Some(0), Some(0)));
+        a.approved = true;
+        assert!(a.verify());
+        if model == 0 {
+            ui.dispatch("nav:week");
+            ui.dispatch("toggle-swap");
+        } else {
+            ui.dispatch("openfull");
+            ui.dispatch(&format!("option:model:{model}"));
+        }
+        ui.app.db.dark = model % 2 == 0;
+        ui
+    }
+    #[test]
+    fn destination_taps_move_or_swap_and_undo_in_all_six_models_and_week() {
+        let mut fonts = Fonts::default();
+        for model in 0..=6 {
+            for occupied in [true, false] {
+                let mut ui = destination_case(model, occupied);
+                let before = ui.app.a().clone();
+                let tap = |ui: &mut Native, f: &mut Fonts, key: &str| {
+                    ui.render(f, 1300., 2000., 0.35);
+                    click(ui, key);
+                };
+                tap(&mut ui, &mut fonts, "cell:0:1");
+                assert_eq!(ui.app.swap, Some((0, 1)), "source, model {model}");
+                assert!(ui.lift_targets.contains(&0));
+                assert!(!ui.targets.contains(&0));
+                assert!(ui.targets.contains(&2));
+                tap(&mut ui, &mut fonts, "cell:0:0");
+                assert!(
+                    matches!(ui.quick, Some(Quick::Destination(_, 0, _))),
+                    "model {model} occupied {occupied}"
+                );
+                tap(&mut ui, &mut fonts, "quick-close");
+                assert_eq!(ui.app.swap, Some((0, 1)));
+                assert_eq!(ui.app.a(), &before);
+                tap(&mut ui, &mut fonts, "cell:0:0");
+                tap(&mut ui, &mut fonts, "lift-and-move");
+                assert!(ui.app.swap.is_none() && ui.app.swap_mode && ui.quick.is_none());
+                let a = ui.app.a();
+                assert_eq!(a.at(0, 0).unwrap().s, 3);
+                assert_eq!(a.at(0, 1).map(|l| l.s), occupied.then_some(4));
+                assert_eq!(a.lessons.len(), before.lessons.len());
+                assert!(conflicts(a, false).is_empty());
+                assert!(!a.subjects[3].forbidden(0, 0, 0));
+                assert!(a.subjects[3].forbidden(1, 0, 0));
+                assert!(a.subjects[3].forbidden(0, 1, 0));
+                assert_eq!(Native::new(&ui.snapshot()).app.a(), a);
+                assert_eq!(ui.app.db.versions[0].school, before);
+                ui.dispatch("undo");
+                assert_eq!(ui.app.a(), &before);
+                assert!(ui.app.swap_mode);
+            }
+        }
+    }
+    #[test]
+    fn lift_only_keeps_selection_refreshes_destination_and_preserves_lessons() {
+        let mut ui = destination_case(1, true);
+        let before = ui.app.a().clone();
+        ui.dispatch("cell:0:1");
+        ui.dispatch("cell:0:0");
+        ui.dispatch("lift-only");
+        assert_eq!(ui.app.swap, Some((0, 1)));
+        assert!(ui.targets.contains(&0) && !ui.lift_targets.contains(&0));
+        assert!(ui.app.a().subjects[3].forbidden(0, 1, 0));
+        assert_eq!(ui.app.a().lessons, before.lessons);
+        ui.dispatch("cell:0:0");
+        assert_eq!(ui.app.a().at(0, 0).unwrap().s, 3);
+        ui.dispatch("undo");
+        assert_eq!(ui.app.a().lessons, before.lessons);
+        ui.dispatch("undo");
+        assert_eq!(ui.app.a(), &before);
+    }
+    #[test]
+    fn additional_conflicts_never_offer_a_lift_and_stale_targets_cannot_commit() {
+        for variant in 0..6 {
+            let mut ui = destination_case(1, true);
+            let a = &mut ui.app.db.school;
+            match variant {
+                0 => a.lessons[1].lock = true,
+                1 => a.teachers[3].off.push(0),
+                2 => a.subjects[4].blocked.push(1),
+                3 => a.teachers[4].off.push(1),
+                4 => a.lessons.push(Lesson {
+                    c: 1,
+                    k: 0,
+                    s: 3,
+                    t: 3,
+                    lock: false,
+                }),
+                _ => {
+                    a.lessons[1].s = 3;
+                    a.lessons[1].t = 3;
+                }
+            }
+            ui.dispatch("cell:0:1");
+            assert!(
+                !ui.targets.contains(&0) && !ui.lift_targets.contains(&0),
+                "{variant}"
+            );
+            ui.dispatch("cell:0:0");
+            assert!(ui.quick.is_none());
+            assert!(ui.app.a().subjects[3].forbidden(0, 0, 0));
+        }
+        let mut ui = destination_case(0, false);
+        ui.dispatch("cell:0:1");
+        ui.dispatch("cell:0:0");
+        ui.app.db.school.teachers[3].off.push(0);
+        let before = ui.app.a().clone();
+        ui.dispatch("lift-and-move");
+        assert_eq!(ui.app.a(), &before);
+        assert!(!ui.lift_targets.contains(&0));
+        assert!(ui.app.history.is_empty());
     }
 }

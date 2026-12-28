@@ -277,6 +277,19 @@ pub(crate) fn shuffle<T>(v: &mut [T], seed: &mut u32) {
         v.swap(i, rand(seed) as usize % (i + 1))
     }
 }
+/// The destination test and the final edit must use exactly the same pair.
+pub(crate) fn checked_move(a: &School, src: Lesson, dest: usize) -> Result<Vec<Lesson>, String> {
+    let c = src.c;
+    if src.k == dest || dest >= 112 || a.at(c, src.k) != Some(src) {
+        return Err("اختر وجهة أخرى للحصة".into());
+    }
+    let mut add = vec![Lesson { k: dest, ..src }];
+    if let Some(other) = a.at(c, dest) {
+        add.push(Lesson { k: src.k, ..other });
+    }
+    check_change(a, &[(c, src.k), (c, dest)], &add)?;
+    Ok(add)
+}
 pub fn check_change(
     a: &School,
     removed: &[(usize, usize)],

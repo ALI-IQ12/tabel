@@ -135,12 +135,28 @@ pub struct Cell {
     pub bg: Option<u32>,
     pub fg: Option<u32>,
     pub lesson: Option<Lesson>,
+    // A vacant cell still has a section and slot. Padding and headings do not.
+    pub(crate) vacant: Option<(usize, usize)>,
 }
 impl Cell {
     pub fn label(s: impl ToString) -> Self {
         Self {
             text: s.to_string(),
             ..Self::default()
+        }
+    }
+    fn slot(a: &School, c: usize, k: usize, l: Option<Lesson>, kind: usize) -> Self {
+        let mut cell = Self::lesson(a, l, kind);
+        if l.is_none() && c < a.classes.len() && k % 16 < a.period_limit(c, k / 16) {
+            cell.vacant = Some((c, k));
+        }
+        cell
+    }
+    pub(crate) fn touch_action(&self) -> Option<String> {
+        if let Some(l) = self.lesson {
+            Some(format!("cell:{}:{}", l.c, l.k))
+        } else {
+            self.vacant.map(|(c, k)| format!("vacant:{c}:{k}"))
         }
     }
     fn lesson(a: &School, l: Option<Lesson>, kind: usize) -> Self {
@@ -166,6 +182,7 @@ impl Cell {
             },
             fg: None,
             lesson: Some(l),
+            vacant: None,
         }
     }
 }
@@ -776,10 +793,10 @@ pub fn build(a: &School, kind: &str, selected: usize, o: &Options) -> Vec<Page> 
                         for c in lo..lo + cols {
                             let l = cells.get(c).and_then(|row| row[d * 16 + p]).copied();
                             if model == 1 {
-                                row.push(Cell::lesson(a, l, 0));
-                                row.push(Cell::lesson(a, l, 1))
+                                row.push(Cell::slot(a, c, d * 16 + p, l, 0));
+                                row.push(Cell::slot(a, c, d * 16 + p, l, 1))
                             } else {
-                                row.push(Cell::lesson(a, l, 2))
+                                row.push(Cell::slot(a, c, d * 16 + p, l, 2))
                             }
                         }
                         page.rows.push(row);

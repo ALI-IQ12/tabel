@@ -823,9 +823,8 @@ impl Native {
                 }
                 if let Some(l) = cell.lesson {
                     let (fg, bg) = self.card_colors(b, l, p.kind == "teacher");
-                    let selected = self.app.swap == Some((l.c, l.k));
-                    b.fill(r, 10., if selected { b.accent } else { mix(bg, fg, 15) });
-                    b.fill(r.pad(if selected { 2.5 } else { 0.8 }), 9., bg);
+                    b.fill(r, 10., mix(bg, fg, 15));
+                    b.fill(r.pad(0.8), 9., bg);
                     let (title, detail) = cell.text.split_once('\n').unwrap_or((&cell.text, ""));
                     let short;
                     let detail = if !class && r.2 < 95. {
@@ -866,6 +865,11 @@ impl Native {
                 } else {
                     b.fill(r, 10., mix(b.surface, b.edge, 29));
                     b.mid(r, "—", 13., b.muted, false);
+                    if let Some((c, _)) = self.app.swap {
+                        if !class || c == self.app.c {
+                            self.empty_target(b, r, c, a.days[j - 1] * 16 + i - 1);
+                        }
+                    }
                 }
             }
             for mask in [R(0., y, 14., h), R(edge, y, gutter + 14., h)] {
@@ -1169,8 +1173,8 @@ impl Native {
                         }
                     }
                     if !thumb {
-                        if let Some(l) = cell.lesson {
-                            self.swap_hit(b, rect, &format!("cell:{}:{}", l.c, l.k))
+                        if let Some(action) = cell.touch_action() {
+                            self.swap_hit(b, rect, &action)
                         }
                     }
                     if legacy && c == 0 && start {

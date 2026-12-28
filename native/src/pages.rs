@@ -814,6 +814,10 @@ impl Native {
                     if !today && !teacher && p < a.period_limit(c, k / 16) {
                         b.mid(r, "+", 16., b.muted, false);
                         self.swap_hit(b, r, &format!("cell:{c}:{k}"))
+                    } else if !today && teacher {
+                        if let Some((section, _)) = self.app.swap {
+                            self.empty_target(b, r, section, k);
+                        }
                     }
                 }
             }

@@ -3,7 +3,7 @@ use crate::{
     render::*,
     *,
 };
-const SOURCE: u32 = 0x7548bd;
+const LIFT: u32 = 0xd76808;
 const TARGET: u32 = 0x17824f;
 
 impl Native {
@@ -23,15 +23,36 @@ impl Native {
             (mix(ink, 0, 16), mix(WHITE, ink, 13))
         }
     }
+    pub(crate) fn empty_target(&self, b: &mut Board, r: R, c: usize, k: usize) {
+        if self.app.swap.is_some_and(|(src, _)| src == c)
+            && (self.targets.contains(&k) || self.lift_targets.contains(&k))
+            && self.app.a().at(c, k).is_none()
+        {
+            self.swap_hit(b, r, &format!("cell:{c}:{k}"));
+        }
+    }
     pub(crate) fn swap_hit(&self, b: &mut Board, r: R, cmd: &str) {
+        if let Some(ids) = cmd.strip_prefix("vacant:") {
+            if let Some((c, k)) = ids.split_once(':') {
+                self.empty_target(b, r, num(c), num(k));
+            }
+            return;
+        }
         if let Some((c, k)) = self.app.swap {
             let mut ids = cmd.split(':').skip(1);
             let section: Option<usize> = ids.next().and_then(|s| s.parse().ok());
             let slot: Option<usize> = ids.next().and_then(|s| s.parse().ok());
             if let (Some(class), Some(pos)) = (section, slot) {
-                if c == class && (k == pos || self.targets.contains(&pos)) {
+                let lift = self.lift_targets.contains(&pos);
+                if c == class && (k == pos || self.targets.contains(&pos) || lift) {
                     let source = k == pos;
-                    let color = if source { SOURCE } else { TARGET };
+                    let color = if source {
+                        0x50545c
+                    } else if lift {
+                        LIFT
+                    } else {
+                        TARGET
+                    };
                     let line = if source { 3.5 } else { 2.3 };
                     let R(x, y, w, h) = r;
                     b.alpha(r, 5., color, if source { 47 } else { 27 });
@@ -43,9 +64,16 @@ impl Native {
                     ] {
                         b.fill(side, 1., color);
                     }
-                    let mark = R(x + 1., y + 1., 14., 14.);
-                    b.fill(mark, 6., color);
-                    b.icon(mark, if source { 0xe249 } else { 0xe070 }, 11., WHITE);
+                    // Dense week cards need the full text area.
+                    if w >= 72. && h >= 32. {
+                        let mark = R(x + 1., y + 1., 13., 13.);
+                        b.fill(mark, 6., color);
+                        if lift {
+                            b.mid(mark, "!", 10., WHITE, true);
+                        } else {
+                            b.icon(mark, if source { 0xe249 } else { 0xe070 }, 10., WHITE);
+                        }
+                    }
                 }
             }
         }
@@ -84,22 +112,34 @@ impl Native {
             let (grade, section) = reports::grade(&a.classes[c].name);
             let class = format!("{grade} {section}");
             let slot = reports::ar(k % 16 + 1);
-            for (idx, (color, line)) in [
-                (SOURCE, format!("{name} · {} · حصة {slot}", DAYS[k / 16])),
-                (TARGET, format!("{} · الأخضر للتبديل", class.trim())),
-            ]
-            .into_iter()
-            .enumerate()
+            b.rt(
+                R(99., y, w + 18., 24.),
+                &format!("{name} · {} · {} · حصة {slot}", class.trim(), DAYS[k / 16]),
+                12.,
+                b.ink,
+                true,
+            );
+            let mut right = b.w - 18.;
+            let split = !self.lift_targets.is_empty();
+            let space = (w + 18.) / if split { 2. } else { 1. };
+            for (color, label) in [(TARGET, "متاح للتبديل"), (LIFT, "رفع منع المادة")]
             {
-                let top = y + idx as f32 * 25.;
-                b.fill(R(b.w - 42., top + 6., 12., 12.), 5., color);
+                b.fill(R(right - 11., y + 32., 10., 10.), 4., color);
                 b.rt(
-                    R(94., top, w - 12., 24.),
-                    &line,
-                    12.,
-                    if b.dark { mix(color, WHITE, 60) } else { color },
+                    R(right - space, y + 25., space - 16., 24.),
+                    label,
+                    11.5,
+                    if b.dark {
+                        mix(color, WHITE, 58)
+                    } else {
+                        mix(color, 0, 15)
+                    },
                     true,
                 );
+                if !split {
+                    break;
+                }
+                right -= space;
             }
             b.btn(R(21., y + 3., 70., 43.), "إلغاء", "clear-pair", false);
         } else {
