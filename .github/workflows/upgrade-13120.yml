@@ -1,0 +1,57 @@
+name: Check Jadwali Android upgrade from the previous stable APK
+on:
+  push:
+    branches: [jadwali-verify-13120]
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    if: github.repository == 'ALI-IQ12/tabel'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify both release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download v1.31.18 --repo "$GITHUB_REPOSITORY" -p Jadwali-School-v1.31.18.apk
+          echo 'ddb9f8b7972dde9b8c637375e3643afac224b3c20df25006f3d25cad682f227f  Jadwali-School-v1.31.18.apk' | sha256sum -c
+          echo 'fa42f0cf14b80b70283c36e3ec5da9e0e6fa528b2196024365f84e8354dde4ab  Jadwali-School-v1.31.20.apk' | sha256sum -c
+      - name: Install the previous version and update without uninstalling
+        run: |
+          set -eu
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          image='system-images;android-33;google_apis;x86_64'
+          sudo chmod 666 /dev/kvm
+          sdkmanager --install "$image" >/dev/null
+          echo no | avdmanager create avd -n school -k "$image" --device pixel_2 > /dev/null
+          emulator -avd school -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -no-metrics -memory 2048 > "$RUNNER_TEMP/device.log" 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 210 adb wait-for-device || { tail -30 "$RUNNER_TEMP/device.log"; exit 1; }
+          for n in $(seq 1 100); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          adb shell wm dismiss-keyguard
+          package=iq.school.timetable
+          for version in 18 20; do
+            apk="Jadwali-School-v1.31.$version.apk"
+            adb install -r "$apk"
+            adb shell dumpsys package "$package" > "$RUNNER_TEMP/pkg"
+            grep -F "versionName=1.31.$version" "$RUNNER_TEMP/pkg"
+            adb shell am start -W -n "$package/.MainActivity" | tee "$RUNNER_TEMP/start"
+            grep 'Status: ok' "$RUNNER_TEMP/start"
+            sleep 5
+            adb shell pidof "$package"
+            adb shell dumpsys activity activities | grep 'ResumedActivity.*iq.school.timetable'
+            adb shell am force-stop "$package"
+          done
+          adb shell am start -W -n "$package/.MainActivity"
+          sleep 3
+          adb shell pidof "$package"
+          echo "Upgrade and cold launch passed"
+
