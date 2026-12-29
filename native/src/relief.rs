@@ -1,8 +1,9 @@
-//! Read-only suggestion trials. Evaluate at most 36 individual conditions,
+//! Test smaller and narrower changes first. Each proposal requires a verified complete week.
 //! Simulate on a clone. Review of explicit changes and a second approval precede saving.
 use crate::{model::*, solver::*};
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
 enum Rule {
+    Exception(usize, usize, usize, usize),
     Subject(usize, usize),
     ScopedSubject(usize, SubjectBan),
     Teacher(usize, usize),
@@ -14,6 +15,13 @@ enum Rule {
 impl Rule {
     fn relax(self, a: &mut School) -> String {
         match self {
+            Self::Exception(s, c, d, p) => {
+                a.subjects[s].lift(c, d, p);
+                format!(
+                    "استثناء {} لشعبة {} يوم {} في الحصة {} فقط.",
+                    a.subjects[s].name, a.classes[c].name, DAYS[d], NUM[p]
+                )
+            }
             Self::Subject(s, p) => {
                 a.subjects[s].blocked.retain(|&n| n != p);
                 a.subjects[s].prune_exceptions();
@@ -106,6 +114,17 @@ impl Trial {
         let mut focus = vec![];
         for &(c, s, _) in &needs {
             let ts = a.qualifies(c, s);
+            for &d in &a.days {
+                for p in 0..a.period_limit(c, d) {
+                    let k = d * 16 + p;
+                    if a.subjects[s].forbidden(c, d, p)
+                        && a.at(c, k).is_none()
+                        && ts.iter().any(|&t| a.teachers[t].available(c, s, k))
+                    {
+                        focus.push(Rule::Exception(s, c, d, p));
+                    }
+                }
+            }
             let (max, _) = a.rule(c, s);
             if max < a.classes[c].goals[s] && max < 3 {
                 focus.push(Rule::Repeat(c, s, max + 1));
@@ -119,6 +138,7 @@ impl Trial {
         }
         rules.sort_by_key(|rule| {
             !needs.iter().any(|&(c, s, _)| match *rule {
+                Rule::Exception(id, cl, _, _) => s == id && c == cl,
                 Rule::Subject(id, _) => s == id,
                 Rule::ScopedSubject(id, (_, cl, _)) => s == id && cl.is_none_or(|k| k == c),
                 Rule::Teacher(t, _) | Rule::Scoped(t, _) => a.teachers[t].qualified(c, s),
@@ -129,12 +149,32 @@ impl Trial {
         if shortage(a) > 0 {
             rules.splice(0..0, focus);
         }
-        rules.truncate(36);
+        let mut uniq = std::collections::HashSet::new();
+        rules.retain(|r| uniq.insert(*r));
+        let cost = |r: &Rule| match r {
+            Rule::Exception(..)
+            | Rule::ScopedSubject(_, (_, Some(_), Some(_)))
+            | Rule::Scoped(_, (_, Some(_), Some(_))) => 1,
+            Rule::Teacher(..) | Rule::Scoped(..) | Rule::Repeat(..) => 2,
+            Rule::ScopedSubject(..) | Rule::Chain(..) => 3,
+            Rule::Subject(..) => 4,
+            Rule::Pin(..) => 5,
+        };
+        rules.truncate(128);
+        rules.sort_by_key(cost);
         let mut choices = rules.iter().map(|&r| (r, None)).collect::<Vec<_>>();
-        for (i, &x) in rules.iter().enumerate() {
-            choices.extend(rules[i + 1..].iter().map(|&y| (x, Some(y))))
+        // Enumerate pairs diagonally: no first rule monopolizes the budget.
+        for j in 1..rules.len() {
+            for i in 0..j {
+                if choices.len() < 384 {
+                    choices.push((rules[i], Some(rules[j])));
+                }
+            }
+            if choices.len() == 384 {
+                break;
+            }
         }
-        choices.truncate(72);
+        choices.sort_by_key(|(x, y)| (y.is_some(), cost(x) + y.as_ref().map_or(0, cost)));
         Self {
             choices,
             before: shortage(a),
@@ -153,7 +193,10 @@ impl Trial {
         if let Some(second) = other {
             notes.push(second.relax(&mut trial))
         }
-        if trial.want() == 0 || !conflicts(&trial, true).is_empty() {
+        if trial.want() == 0
+            || !conflicts(&trial, true).is_empty()
+            || (shortage(&trial) > 0 && !preflight(&trial).is_empty())
+        {
             return false;
         }
         let released: Vec<_> = base

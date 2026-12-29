@@ -9,7 +9,7 @@
 //! teacher. Teacher limits couple the pools and the different times.
 //! All coefficients remain +1, including for the Android CP-SAT bridge.
 use super::*;
-mod matching;
+pub(super) mod matching;
 
 pub(crate) fn use_pools(a: &School) -> bool {
     a.classes.iter().enumerate().any(|(c, cl)| {
@@ -90,8 +90,7 @@ fn build(
         let must = usize::from(layout::full_week(a, c));
         for (s, &goal) in cl.goals.iter().enumerate().filter(|(_, n)| **n > 0) {
             let qualified = a.qualifies(c, s);
-            let (cap, coverage) = a.rule(c, s);
-            let late = a.late_repeat(c, s);
+            let (cap, coverage, late) = a.rule_for(c, s, &qualified);
             let first = options.len();
             for &d in &a.days {
                 let begin = options.len();

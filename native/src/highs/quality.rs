@@ -9,12 +9,18 @@ pub(super) struct Quality {
     nnz: usize,
 }
 impl Quality {
-    fn variable(&mut self, cost: f64, max: usize) -> i32 {
+    pub(super) fn empty(first: usize) -> Self {
+        Self {
+            first,
+            ..Self::default()
+        }
+    }
+    pub(super) fn variable(&mut self, cost: f64, max: usize) -> i32 {
         let id = self.first + self.variables.len();
         self.variables.push((cost, max as f64));
         id as i32
     }
-    fn constraint(
+    pub(super) fn constraint(
         &mut self,
         positive: Vec<i32>,
         negative: Vec<i32>,
@@ -63,7 +69,19 @@ impl Quality {
         let spacing = scale * weights[0] as f64;
         let balance = scale * weights[2] as f64;
         let worst = q.variable(100. * gaps, a.periods);
+        let weekly = q.variable(
+            if mode == 2 { 8. * balance } else { 0. },
+            a.periods * a.days.len(),
+        );
+        let late = q.variable(if mode == 2 { 6. * balance } else { 0. }, a.days.len());
+        let mut ends = vec![Vec::new(); a.teachers.len()];
+        for (i, l) in placements.iter().enumerate() {
+            if l.k % 16 + 1 == a.period_limit(l.c, l.k / 16) {
+                ends[l.t].push(i as i32);
+            }
+        }
         for t in 0..a.teachers.len() {
+            let mut weekly_holes = vec![];
             for &d in &a.days {
                 let at = |p| occupied.get(&(t, d * 16 + p));
                 let mut holes = vec![];
@@ -75,6 +93,7 @@ impl Quality {
                     }
                     let gap = q.variable(10. * gaps, 1);
                     holes.push(gap);
+                    weekly_holes.push(gap);
                     let mut minus = at(p).cloned().unwrap_or_default();
                     minus.push(gap);
                     for l in &left {
@@ -91,6 +110,20 @@ impl Quality {
                 if !holes.is_empty() {
                     q.constraint(holes, vec![worst], -(a.periods as f64), 0.)?;
                 }
+            }
+            if mode == 2 {
+                q.constraint(
+                    weekly_holes,
+                    vec![weekly],
+                    -((a.days.len() * a.periods) as f64),
+                    0.,
+                )?;
+                q.constraint(
+                    std::mem::take(&mut ends[t]),
+                    vec![late],
+                    -(a.days.len() as f64),
+                    0.,
+                )?;
             }
         }
         for c in 0..a.classes.len() {

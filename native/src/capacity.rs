@@ -305,3 +305,112 @@ mod tests {
         assert_eq!(availability(&a)[0].all[0], 63);
     }
 }
+
+// Relaxation: required lessons -> subject/day -> teacher/period -> teacher/day
+// -> teacher/week. Ignoring clashes between different teachers in a class can
+// only overestimate capacity. A deficit therefore certifies a real bottleneck.
+pub(crate) fn joint_window(a: &School) -> Option<String> {
+    let nt = a.teachers.len();
+    let requests = a
+        .classes
+        .iter()
+        .enumerate()
+        .flat_map(|(c, cl)| {
+            cl.goals
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| **n > 0)
+                .map(move |(s, n)| (c, s, *n))
+        })
+        .collect::<Vec<_>>();
+    if requests.len() > 1800 || requests.len() * nt > 75000 {
+        return None;
+    }
+    let base = 2 + requests.len() * 8;
+    let teacher = |t: usize| base + t * 120;
+    let mut f = Flow::new(base + nt * 120);
+    let mut fixed = vec![[None; 112]; a.classes.len()];
+    let mut occ = vec![[None; 112]; nt];
+    for l in a.lessons.iter().filter(|l| l.lock) {
+        fixed[l.c][l.k] = Some((l.t, l.s));
+        occ[l.t][l.k] = Some((l.c, l.s));
+    }
+    let mut masks = vec![[0u16; 7]; nt];
+    let mut edges = 0;
+    for (j, &(c, s, n)) in requests.iter().enumerate() {
+        let root = 2 + j * 8;
+        f.edge(0, root, n);
+        let max = a.rule(c, s).0;
+        let ts = a.qualifies(c, s);
+        for &d in &a.days {
+            let day = root + 1 + d;
+            f.edge(root, day, max);
+            for p in 0..a.period_limit(c, d) {
+                if a.subjects[s].forbidden(c, d, p) {
+                    continue;
+                }
+                let k = 16 * d + p;
+                for &t in &ts {
+                    if fixed[c][k].is_some_and(|x| x != (t, s))
+                        || occ[t][k].is_some_and(|x| x != (c, s))
+                        || !a.teachers[t].available(c, s, k)
+                    {
+                        continue;
+                    }
+                    edges += 1;
+                    if edges > 80000 {
+                        return None;
+                    }
+                    masks[t][d] |= 1 << p;
+                    f.edge(day, teacher(t) + 8 + k, 1);
+                }
+            }
+        }
+    }
+    for (t, v) in a.teachers.iter().enumerate() {
+        let node = teacher(t);
+        f.edge(node, 1, if v.load == 0 { 84 } else { v.load });
+        for &d in &a.days {
+            let day = node + 1 + d;
+            f.edge(day, node, usable(v, masks[t][d]));
+            for p in 0..a.periods {
+                if masks[t][d] & (1 << p) != 0 {
+                    f.edge(node + 8 + d * 16 + p, day, 1);
+                }
+            }
+        }
+    }
+    let available = f.count();
+    if available >= a.want() {
+        return None;
+    }
+    let mut seen = vec![false; f.0.len()];
+    let mut q = VecDeque::from([0]);
+    seen[0] = true;
+    while let Some(i) = q.pop_front() {
+        for e in &f.0[i] {
+            if e.cap > 0 && !seen[e.to] {
+                seen[e.to] = true;
+                q.push_back(e.to);
+            }
+        }
+    }
+    let affected = requests
+        .iter()
+        .enumerate()
+        .filter(|(j, _)| seen[2 + 8 * j])
+        .take(4)
+        .map(|(_, &(c, s, _))| format!("{} · {}", a.classes[c].name, a.subjects[s].name))
+        .collect::<Vec<_>>()
+        .join("، ");
+    let staff = a
+        .teachers
+        .iter()
+        .enumerate()
+        .filter(|(t, _)| seen[teacher(*t)..teacher(*t) + 120].iter().any(|b| *b))
+        .take(4)
+        .map(|(_, v)| v.name.as_str())
+        .collect::<Vec<_>>()
+        .join("، ");
+    Some(format!("عجز مشترك لا يقل عن {} حصة عند جمع الإتاحة والمنع والتثبيت عبر الأسبوع. راجع {}. المعلمون المعنيون {}.",a.want()-available,affected,staff))
+}

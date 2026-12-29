@@ -633,7 +633,9 @@ impl School {
             .collect()
     }
     pub fn open_days(&self, c: usize, s: usize) -> Vec<usize> {
-        let ts = self.qualifies(c, s);
+        self.open_for(c, s, &self.qualifies(c, s))
+    }
+    fn open_for(&self, c: usize, s: usize, ts: &[usize]) -> Vec<usize> {
         self.days
             .iter()
             .copied()
@@ -650,6 +652,9 @@ impl School {
             .collect()
     }
     pub fn late_repeat(&self, c: usize, s: usize) -> bool {
+        self.late_if(c, s, || self.open_days(c, s).len() == self.days.len())
+    }
+    fn late_if(&self, c: usize, s: usize, all: impl FnOnce() -> bool) -> bool {
         let cl = &self.classes[c];
         let sub = &self.subjects[s];
         let configured = if cl.caps[s] == 0 { sub.cap } else { cl.caps[s] };
@@ -660,7 +665,7 @@ impl School {
                 .days
                 .iter()
                 .any(|&d| cl.flexible[d] && cl.limits[d] < 6)
-            && self.open_days(c, s).len() == self.days.len()
+            && all()
             && self
                 .days
                 .iter()
@@ -671,12 +676,21 @@ impl School {
                 .any(|&d| (5..=6).any(|p| self.cap(c, d) > p && !sub.forbidden(c, d, p)))
     }
     pub fn rule(&self, c: usize, s: usize) -> (usize, Vec<usize>) {
-        let open = self.open_days(c, s);
+        let (cap, days, _) = self.rule_for(c, s, &self.qualifies(c, s));
+        (cap, days)
+    }
+    pub(crate) fn rule_for(&self, c: usize, s: usize, ts: &[usize]) -> (usize, Vec<usize>, bool) {
         let g = self.classes[c].goals[s];
+        let open = if g > 1 {
+            self.open_for(c, s, ts)
+        } else {
+            vec![]
+        };
+        let late = self.late_if(c, s, || open.len() == self.days.len());
         let l = self.classes[c].caps[s];
         let cap = if open.len() < self.days.len() && g > 1 {
             g
-        } else if self.late_repeat(c, s) {
+        } else if late {
             2
         } else if l > 0 {
             l
@@ -694,7 +708,7 @@ impl School {
         } else {
             vec![]
         };
-        (cap, required)
+        (cap, required, late)
     }
     pub fn verify(&self) -> bool {
         let (nc, ns, nt) = (self.classes.len(), self.subjects.len(), self.teachers.len());

@@ -21,6 +21,11 @@ cp assets/Alexandria-LICENSE.txt assets/Lucide-LICENSE.txt android/licenses/* "$
 cp assets/Alexandria.ttf "$dir/assets/"
 if [[ -n "${CP_VENDOR:-}" ]]; then
  cp "$CP_VENDOR"/assets/licenses/{OR-Tools,absl,protobuf,re2,Eigen}.txt "$dir/assets/licenses/"
+ for extra in bzip2.txt OR-Tools-NOTICE.txt; do
+   if [[ -f "$CP_VENDOR/assets/licenses/$extra" ]]; then
+     cp "$CP_VENDOR/assets/licenses/$extra" "$dir/assets/licenses/"
+   fi
+ done
 fi
 platform=${ANDROID_JAR:-$ANDROID_HOME/platforms/android-35/android.jar}
 mkdir -p "$dir/classes" "$dir/gensrc"

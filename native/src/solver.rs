@@ -1,12 +1,15 @@
 //! Constraint checks and bounded local timetable search. Shared with manual moves.
 use crate::model::*;
 mod endgame;
+#[cfg(any(target_os = "android", feature = "host-highs"))]
+pub(crate) mod exchange;
 pub(crate) mod portfolio;
 mod rescue;
 pub(crate) use endgame::{deficits, diversify_options, reasons, Endgame};
 pub use rescue::{rebuild_area, Tree};
 #[derive(Clone)]
 struct Rule {
+    denied: [u16; 7],
     late: bool,
     max: usize,
     days: Vec<usize>,
@@ -34,21 +37,65 @@ fn chain(bits: u16) -> usize {
 impl<'a> Grid<'a> {
     fn new(a: &'a School) -> Self {
         let (c, s, t) = (a.classes.len(), a.subjects.len(), a.teachers.len());
-        let rules = (0..c)
+        let mut rules: Vec<Vec<Rule>> = (0..c)
             .map(|cl| {
                 (0..s)
                     .map(|su| {
-                        let (max, days) = a.rule(cl, su);
+                        let teachers = a.qualifies(cl, su);
+                        let (max, days, late) = a.rule_for(cl, su, &teachers);
                         Rule {
-                            late: a.late_repeat(cl, su),
+                            denied: [0; 7],
+                            late,
                             max,
                             days,
-                            teachers: a.qualifies(cl, su),
+                            teachers,
                         }
                     })
                     .collect()
             })
             .collect();
+        // Compile wildcard bans once per grid. Apply cell exceptions last.
+        for (su, sub) in a.subjects.iter().enumerate() {
+            let common = sub
+                .blocked
+                .iter()
+                .filter(|&&p| p < 16)
+                .fold(0u16, |m, &p| m | (1 << p));
+            for row in &mut rules {
+                row[su].denied.fill(common);
+            }
+            for &(p, cl, d) in &sub.bans {
+                if p >= 16 {
+                    continue;
+                }
+                let mut mark = |i: usize| {
+                    if let Some(r) = rules.get_mut(i) {
+                        let mask = &mut r[su].denied;
+                        if let Some(day) = d {
+                            if day < 7 {
+                                mask[day] |= 1 << p;
+                            }
+                        } else {
+                            for x in mask {
+                                *x |= 1 << p;
+                            }
+                        }
+                    }
+                };
+                if let Some(i) = cl {
+                    mark(i)
+                } else {
+                    for i in 0..c {
+                        mark(i)
+                    }
+                }
+            }
+            for &(p, i, d) in &sub.exceptions {
+                if p < 16 && d < 7 && i < c {
+                    rules[i][su].denied[d] &= !(1 << p);
+                }
+            }
+        }
         Self {
             a,
             rules,
@@ -101,7 +148,7 @@ impl<'a> Grid<'a> {
         if self.rooms[c][d].count_ones() as usize >= a.cap(c, d) {
             return Err("اكتمل الحد اليومي للشعبة");
         }
-        if a.subjects[s].forbidden(c, d, p) {
+        if r.denied[d] & b != 0 {
             return Err("الفترة ممنوعة للمادة");
         }
         if !r.teachers.contains(&t) {
@@ -528,7 +575,7 @@ pub fn preflight(a: &School) -> Vec<String> {
                 out.push(format!("{} · {} — أضف معلّمًا مؤهّلًا.", cl.name, sub.name));
                 continue;
             }
-            let (max, days) = a.rule(c, s);
+            let (max, days, _) = a.rule_for(c, s, &ts);
             if days.len() > n {
                 out.push(format!(
                     "{} · {} — النصاب {n} حصص وتغطية الأيام المتاحة تتطلب {} حصص.",
@@ -573,6 +620,9 @@ pub fn preflight(a: &School) -> Vec<String> {
     }
     if out.is_empty() {
         out.extend(crate::capacity::inspect_with(a, &slots))
+    }
+    if out.is_empty() && a.days.len() > 1 {
+        out.extend(crate::capacity::joint_window(a));
     }
     out
 }

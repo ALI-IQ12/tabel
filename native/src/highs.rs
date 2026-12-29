@@ -2,9 +2,12 @@
 //! Keep the expanded assignment model for move budgets and quality costs.
 //! The pooled feasibility model factors staff choices out of lesson columns.
 //! Hard pins are fixed bounds. The incumbent is a hint, not a constraint.
+mod components;
+mod forced;
 mod layout;
 mod pools;
 pub(crate) use pools::use_pools as pools_available;
+mod patterns;
 mod quality;
 use crate::{
     model::*,
@@ -173,6 +176,16 @@ fn run(
     nodes: i32,
 ) -> Result<School, Stop> {
     let started = std::time::Instant::now();
+    if matches!(goal_kind, Goal::Feasible { max_changes: None })
+        && a.classes.len() >= 8
+        && (warm.is_empty() || matches!(engine, Engine::Highs(_)))
+        && a.verify()
+        && conflicts(a, true).is_empty()
+    {
+        if let Some(result) = components::split(a, warm, engine, millis, nodes) {
+            return result;
+        }
+    }
     let minimum = match goal_kind {
         Goal::Feasible {
             max_changes: Some(n),
@@ -212,18 +225,17 @@ fn run(
     let order = layout::Order::new(a, grouped);
     for &c in &order.classes {
         let cl = &a.classes[c];
-        let required_cell = usize::from(cold && layout::full_week(a, c));
+        let required_cell = usize::from(layout::full_week(a, c));
         for &s in &order.subjects {
             let goal = cl.goals[s];
             if goal == 0 {
                 continue;
             }
-            let (cap, cover) = a.rule(c, s);
             let mut teachers = a.qualifies(c, s);
+            let (cap, cover, late) = a.rule_for(c, s, &teachers);
             if grouped {
                 teachers.sort_by_key(|&t| order.teacher_rank[t]);
             }
-            let late = a.late_repeat(c, s);
             let offset = columns.len();
             for &d in &a.days {
                 let dayoffset = columns.len();
@@ -289,6 +301,16 @@ fn run(
             }
         }
     }
+    if a.teachers.iter().all(|t| t.load > 0)
+        && a.teachers.iter().map(|t| t.load).sum::<usize>() == a.want()
+    {
+        pools::matching::tighten(a, &mut rows)?;
+        for (key, (lo, hi, _)) in &mut rows.map {
+            if matches!(key, Key::Week(_)) {
+                *lo = *hi;
+            }
+        }
+    }
     if retained_count < minimum {
         return Err(Stop::Infeasible);
     }
@@ -323,7 +345,12 @@ fn run(
     let mut value = vec![1.0; index.len()];
     let mut upper = vec![1.0; columns.len()];
     if let Goal::Improve(mode, weights) = goal_kind {
-        let quality = quality::Quality::build(a, &columns, mode, weights)?;
+        let quality = if mode == 2 && matches!(engine, Engine::CpSat(..)) {
+            patterns::build(a, &columns, &warm, &mut hint)
+                .or_else(|_| quality::Quality::build(a, &columns, mode, weights))?
+        } else {
+            quality::Quality::build(a, &columns, mode, weights)?
+        };
         for (cost, max) in quality.variables {
             costs.push(cost);
             lower.push(0.);
@@ -397,6 +424,13 @@ fn invoke(
     if costs.len() > 30000 || lo.len() > 30000 || index.len() > 350000 {
         return Err(Stop::Size);
     }
+    if feasibility && millis > 30 && started.elapsed().as_millis() < millis as u128 {
+        let end = (std::time::Instant::now() + std::time::Duration::from_millis(6))
+            .min(started + std::time::Duration::from_millis(millis as u64));
+        if let Some(x) = forced::witness(lower, upper, lo, hi, start, index, value, end) {
+            return Ok(x);
+        }
+    }
     let mut answer = vec![0.0; costs.len()];
     let model = Model {
         columns: costs.len() as i32,
@@ -421,12 +455,18 @@ fn invoke(
     let first = i32::from(feasibility);
     let rc = match engine {
         Engine::Highs(session) => unsafe {
-            jadwali_highs_solve(&model, *session, remaining, nodes, first)
+            // The Android HiGHS bridge rejects any single call above 20 s.
+            // Only cap this call, leaving the search deadline and CP-SAT budget intact.
+            jadwali_highs_solve(&model, *session, remaining.min(20_000), nodes, first)
         },
-        Engine::CpSat(token, seed) if first == 1 => unsafe {
-            jadwali_cp_solve(&model, token.0, remaining, *seed)
+        Engine::CpSat(token, seed) => unsafe {
+            jadwali_cp_solve(
+                &model,
+                token.0,
+                remaining,
+                if first == 1 { (*seed).max(0) } else { -1 },
+            )
         },
-        Engine::CpSat(..) => return Err(Stop::Invalid),
     };
     match rc {
         1 | 2 => {}
@@ -437,11 +477,14 @@ fn invoke(
     Ok(answer)
 }
 pub struct Job {
+    stopped: Arc<std::sync::atomic::AtomicBool>,
     engine: Engine,
     rx: mpsc::Receiver<Result<School, Stop>>,
 }
 impl Drop for Job {
     fn drop(&mut self) {
+        self.stopped
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         match &self.engine {
             Engine::Highs(session) => unsafe { jadwali_highs_close(*session) },
             Engine::CpSat(token, _) => unsafe { jadwali_cp_cancel(token.0) },
@@ -484,6 +527,26 @@ impl Job {
             0,
         )
     }
+    pub(crate) fn optimize_cp(
+        a: School,
+        warm: Vec<Lesson>,
+        ms: i32,
+        mode: usize,
+        weights: [usize; 3],
+    ) -> Option<Self> {
+        let token = unsafe { jadwali_cp_new() };
+        if token.is_null() {
+            return None;
+        }
+        Self::spawn(
+            Engine::CpSat(Arc::new(Token(token)), 0),
+            a,
+            warm,
+            ms,
+            Goal::Improve(mode, weights),
+            0,
+        )
+    }
     pub(crate) fn is_cp(&self) -> bool {
         matches!(self.engine, Engine::CpSat(..))
     }
@@ -496,7 +559,9 @@ impl Job {
         nodes: i32,
     ) -> Option<Self> {
         let (tx, rx) = mpsc::channel();
+        let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let job = Self {
+            stopped: stopped.clone(),
             engine: engine.clone(),
             rx,
         };
@@ -511,7 +576,13 @@ impl Job {
             )
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
-                let _ = tx.send(run(&a, &warm, &engine, ms, goal, nodes));
+                let res =
+                    if matches!(engine, Engine::CpSat(..)) && matches!(goal, Goal::Improve(2, _)) {
+                        patterns::refine(&a, &warm, &engine, ms, goal, nodes, &stopped)
+                    } else {
+                        run(&a, &warm, &engine, ms, goal, nodes)
+                    };
+                let _ = tx.send(res);
             })
             .ok()?;
         Some(job)
@@ -530,6 +601,22 @@ impl Job {
 #[cfg(test)]
 mod test {
     use super::*;
+    #[test]
+    fn long_session_accepts_a_quality_round_above_the_highs_call_limit() {
+        let mut a = School::sample();
+        a.classes.truncate(1);
+        a.lessons.retain(|l| l.c == 0);
+        for t in &mut a.teachers {
+            t.classes.clear();
+        }
+        let solved = Job::start(a.clone(), 30_000, 2)
+            .unwrap()
+            .wait()
+            .expect("a long search must still invoke HiGHS with an accepted time limit");
+        assert_eq!(shortage(&solved), 0);
+        assert!(conflicts(&solved, false).is_empty());
+        assert!(solved.lessons.contains(&a.lessons[0]));
+    }
     #[test]
     fn quality_and_retention_on_the_native_solver() {
         let mut a = School::sample();

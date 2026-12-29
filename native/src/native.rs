@@ -235,6 +235,8 @@ impl Native {
         let result = self.app.act(&e);
         #[cfg(any(target_os = "android", feature = "host-highs"))]
         if self.app.modal != "running" {
+            self.app.boost.worker = None;
+            self.app.boost.frozen = None;
             self.app.native_job = None;
         }
         self.form = std::mem::take(&mut e.form);

@@ -3,6 +3,8 @@ mod android;
 #[cfg(target_os = "android")]
 mod background;
 mod backup;
+#[cfg(any(target_os = "android", feature = "host-highs"))]
+mod boost;
 mod calendar;
 pub mod capacity;
 pub mod document;
@@ -105,6 +107,8 @@ struct Event {
 }
 #[derive(Default)]
 struct App {
+    #[cfg(any(target_os = "android", feature = "host-highs"))]
+    boost: boost::Boost,
     db: Store,
     page: String,
     modal: String,
@@ -210,6 +214,11 @@ impl App {
         }
     }
     fn clear_candidates(&mut self) {
+        #[cfg(any(target_os = "android", feature = "host-highs"))]
+        {
+            self.boost.worker = None;
+            self.boost.frozen = None;
+        }
         self.manager.idle();
         self.search_source = None;
         self.relief = Default::default();
@@ -336,6 +345,8 @@ impl App {
             }
         }
         if mode == self.strategy && score < self.score {
+            #[cfg(any(target_os = "android", feature = "host-highs"))]
+            self.boost.remember(&res);
             if !self.comparing {
                 self.manager.gained(mode, score.0, self.round, elapsed);
             }
@@ -353,6 +364,11 @@ impl App {
             .unwrap_or_default()
     }
     fn pause_search(&mut self) {
+        #[cfg(any(target_os = "android", feature = "host-highs"))]
+        {
+            self.boost.worker = None;
+            self.boost.frozen = None;
+        }
         if self.modal != "running" {
             return;
         }
@@ -385,6 +401,11 @@ impl App {
         }
     }
     fn finish_search(&mut self) {
+        #[cfg(any(target_os = "android", feature = "host-highs"))]
+        {
+            self.boost.worker = None;
+            self.boost.frozen = None;
+        }
         self.manager.idle();
         let budget = std::time::Duration::from_secs(self.seconds as u64);
         self.elapsed = budget.saturating_sub(self.time_left());
@@ -484,6 +505,9 @@ impl App {
         if let Some(job) = &self.native_job {
             if let Some(outcome) = job.poll() {
                 let cp = job.is_cp();
+                if outcome.is_err() {
+                    self.boost.misses[cp as usize] += 1;
+                }
                 self.native_job = None;
                 use highs::Stop;
                 // Relax the proximity objective after an unsuccessful warm start.
@@ -616,6 +640,15 @@ impl App {
                 .min(ceiling)
                 .min(4000 + 4000 * self.highs_runs as u128) as i32;
         }
+        if round > 0 && !warm.is_empty() {
+            warm = self.boost.hint(&warm, round);
+        }
+        ms = self
+            .boost
+            .budget(ms, self.time_left().as_millis(), cp, self.manager.throttled);
+        if self.boost.cores == 2 && !self.schedule_plan.nearly_complete && round == 0 {
+            ms = ms.min(if model.classes.len() >= 24 { 950 } else { 380 });
+        }
         self.native_job = if cp {
             highs::Job::cp_sat(model, warm, ms, self.cp_runs as i32)
         } else {
@@ -711,6 +744,10 @@ impl App {
         )];
         if self.manager.throttled && self.modal == "running" {
             parts.push("خفّضنا استهلاك الطاقة بسبب حرارة الجهاز أو وضع التوفير".into());
+        }
+        #[cfg(any(target_os = "android", feature = "host-highs"))]
+        if self.boost.extra > 0 {
+            parts.push(format!("جلسات CP-SAT مساندة {}", self.boost.extra));
         }
         if self.manager.parallel > 0 {
             parts.push(format!("محاولات موازية مكتملة {}", self.manager.parallel));
@@ -837,7 +874,10 @@ impl App {
         }
         #[cfg(any(target_os = "android", feature = "host-highs"))]
         if self.refinement == 0 && self.page != "whatif" {
-            self.solver_job();
+            self.boost_tick();
+            if self.boost.worker.is_none() || self.boost.cores >= 3 || self.native_job.is_some() {
+                self.solver_job();
+            }
             if self.modal != "running" {
                 return;
             }
@@ -972,6 +1012,8 @@ impl App {
             route
         };
         self.manager.route = route;
+        #[cfg(any(target_os = "android", feature = "host-highs"))]
+        let adaptive = adaptive && (self.boost.cores >= 4 || self.boost.worker.is_none());
         if adaptive && pass >= 10 && self.time_left().as_millis() > 500 {
             if let Some(best) = partial.filter(|b| b.want() >= 60) {
                 self.manager.request(best, seed, radius, mode);
@@ -2247,7 +2289,7 @@ impl App {
                     }
                     self.candidate = Some(best)
                 }
-                self.schedule_plan = strategy::Plan::new(base, self.seconds);
+                self.schedule_plan = strategy::Plan::prepare(base, self.seconds, true);
                 if self.schedule_plan.complete && self.page != "whatif" {
                     self.rounds = 0;
                 }
@@ -2282,6 +2324,11 @@ impl App {
                 #[cfg(any(target_os = "android", feature = "host-highs"))]
                 {
                     self.retry_after = None;
+                    self.boost = boost::Boost {
+                        started: Some(std::time::Instant::now()),
+                        cores: std::thread::available_parallelism().map_or(1, |v| v.get()),
+                        ..Default::default()
+                    };
                 }
                 self.search_counts = [0; 4];
                 self.ended_by = "";

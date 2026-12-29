@@ -3,7 +3,7 @@ use super::*;
 // Every maximum here is an upper bound: we ignore competition with other
 // teachers for the same lessons. Only turn a slot into a requirement if even
 // that optimistic weekly capacity would fall short without it.
-pub(super) fn tighten(a: &School, staff: &mut Rows) -> Result<(), Stop> {
+pub(in crate::highs) fn tighten(a: &School, staff: &mut Rows) -> Result<(), Stop> {
     let mut slots = vec![[0u16; 7]; a.teachers.len()];
     for key in staff.map.keys() {
         if let Key::Teacher(t, k) = *key {

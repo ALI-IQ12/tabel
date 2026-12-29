@@ -16,11 +16,15 @@ pub(crate) struct Plan {
 }
 impl Plan {
     pub fn new(a: &School, seconds: usize) -> Self {
+        Self::prepare(a, seconds, false)
+    }
+    // The caller checked these exact constraints and locks in the same event.
+    pub(super) fn prepare(a: &School, seconds: usize, checked: bool) -> Self {
         let want = a.want();
         let submitted = a.lessons.len();
         let complete =
             want > 0 && submitted == want && shortage(a) == 0 && conflicts(a, false).is_empty();
-        let blocked = !complete && (want == 0 || !preflight(a).is_empty());
+        let blocked = !complete && (want == 0 || (!checked && !preflight(a).is_empty()));
         let nearly_complete = want > 0 && submitted * 4 >= want * 3;
 
         Self {
@@ -192,7 +196,11 @@ impl App {
         if self.page == "whatif" || self.schedule_plan.blocked {
             return false;
         }
-        let source = self.pending.as_ref().map(|s| &s.school).unwrap_or(self.a());
+        let source = self
+            .pending
+            .as_ref()
+            .map(|s| &s.school)
+            .unwrap_or(&self.db.school);
         let current = if self.comparing {
             self.alternatives[mode].as_ref().map(|v| &v.0)
         } else {
@@ -219,15 +227,31 @@ impl App {
         if spare < 250 {
             return false;
         }
-        self.native_job = highs::Job::launch(
-            source.clone(),
-            best.lessons.clone(),
-            spare as i32,
-            highs::Goal::Improve(mode, self.search_weights),
-            3000,
-        );
+        let cp = mode == 2 && !self.manager.throttled && !self.boost.quality;
+        self.boost.quality = cp;
+        self.native_job = if cp {
+            highs::Job::optimize_cp(
+                source.clone(),
+                best.lessons.clone(),
+                (spare * 4 / 5) as i32,
+                mode,
+                self.search_weights,
+            )
+        } else {
+            highs::Job::launch(
+                source.clone(),
+                best.lessons.clone(),
+                spare as i32,
+                highs::Goal::Improve(mode, self.search_weights),
+                3000,
+            )
+        };
         if self.native_job.is_some() {
-            self.highs_runs += 1;
+            if cp {
+                self.cp_runs += 1;
+            } else {
+                self.highs_runs += 1;
+            }
             self.quality_mode = Some(mode);
             true
         } else {
@@ -239,6 +263,7 @@ impl App {
             let Some(result) = job.poll() else {
                 return;
             };
+            let cp = job.is_cp();
             self.native_job = None;
             if let Ok(sol) = result {
                 let src = self
@@ -252,8 +277,35 @@ impl App {
                 } else {
                     self.candidate.as_ref()
                 };
-                self.highs_complete = true;
-                if current.is_some_and(|best| score(&sol) < score(best)) {
+                if cp {
+                    self.cp_complete = true;
+                } else {
+                    self.highs_complete = true;
+                }
+                if current.is_some_and(|best| {
+                    let new_score = score(&sol);
+                    let old_score = score(best);
+                    if mode != 2 {
+                        return new_score < old_score;
+                    }
+                    // Fairness is a tie-break, never exchange more gaps for a nicer distribution.
+                    if indicators(&sol)[0] > indicators(best)[0] {
+                        return false;
+                    }
+                    let concentration = |a: &School| {
+                        let mut last = vec![0usize; a.teachers.len()];
+                        for l in &a.lessons {
+                            if l.k % 16 + 1 == a.period_limit(l.c, l.k / 16) {
+                                last[l.t] += 1;
+                            }
+                        }
+                        (0..a.teachers.len())
+                            .map(|t| 2 * gaps(a, t).pow(2) + last[t].pow(2))
+                            .sum::<usize>()
+                    };
+                    new_score < old_score
+                        || (new_score == old_score && concentration(&sol) < concentration(best))
+                }) {
                     if self.comparing {
                         self.alternatives[mode] = Some((sol, true));
                     } else {
@@ -262,6 +314,9 @@ impl App {
                         self.native_won = true;
                     }
                 }
+            }
+            if cp && self.begin_quality(mode) {
+                return;
             }
         } else if self.begin_quality(mode) {
             return;
