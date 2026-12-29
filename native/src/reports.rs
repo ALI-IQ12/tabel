@@ -1,6 +1,9 @@
 //! One logical, right-to-left grid for the native preview and file formats.
 use crate::model::*;
+mod sections;
 mod trial;
+pub use sections::build;
+pub(crate) use sections::{can_split, ordered};
 use serde::{Deserialize, Serialize};
 pub const TYPES: [(&str, &str); 7] = [
     ("all", "الجدول الكامل"),
@@ -76,16 +79,16 @@ pub(crate) fn subject_kind(name: &str) -> Option<usize> {
 /// original swatches, including all six whole-school export layouts.
 pub(crate) fn lesson_palette(id: usize, name: &str, class: Option<usize>) -> (u32, u32) {
     const PAIRS: [(u32, u32); 10] = [
-        (0x365984, 0xe6effa),
-        (0x176457, 0xdff1eb),
-        (0x8a5338, 0xf8eadd),
-        (0x654d89, 0xeee9f8),
-        (0x914560, 0xf7e8ee),
-        (0x7e4e73, 0xf6e9f4),
-        (0x236478, 0xddeff4),
-        (0x795c24, 0xf6efd9),
-        (0x506438, 0xe9efdf),
-        (0x485b6d, 0xe6ecf2),
+        (0x304f79, 0xe7eef7),
+        (0x195e51, 0xe2f1eb),
+        (0x864922, 0xfae9dc),
+        (0x5b4878, 0xede8f7),
+        (0x863b51, 0xf7e7ea),
+        (0x764c61, 0xf3e8ef),
+        (0x245f6d, 0xe0eff1),
+        (0x76591e, 0xf7efd9),
+        (0x475e39, 0xe9efdf),
+        (0x3f5066, 0xe7ebf1),
     ];
     if let Some(c) = class {
         return PAIRS[[1, 0, 2, 3, 8, 6, 7, 4, 9, 5][c % PAIRS.len()]];
@@ -117,6 +120,8 @@ pub struct Options {
     pub date: String,
     pub manager: String,
     pub template: bool,
+    #[serde(default)]
+    pub by_section: bool,
     pub model: usize,
     pub weeks: usize,
     pub paper: usize,
@@ -129,6 +134,7 @@ impl Default for Options {
             date: String::new(),
             manager: String::new(),
             template: true,
+            by_section: false,
             model: 1,
             weeks: 1,
             paper: 2,
@@ -220,6 +226,7 @@ fn labels<const N: usize>(v: [&str; N]) -> Row {
 #[derive(Clone, Default)]
 pub struct Page {
     pub kind: String,
+    pub section: Option<String>,
     pub heading: String,
     pub school: String,
     pub details: String,
@@ -359,6 +366,28 @@ impl Page {
     }
 }
 pub fn csv(pages: &[Page]) -> Vec<u8> {
+    if pages.first().is_some_and(|p| p.section.is_some()) {
+        let mut out = String::from("\u{feff}");
+        for group in pages.chunk_by(|a, b| a.section == b.section) {
+            let mut block = group.to_vec();
+            for page in &mut block {
+                page.section = None
+            }
+            if out.len() > 3 {
+                out += "\r\n"
+            }
+            out += &format!(
+                "\"{}\"\r\n",
+                group[0]
+                    .section
+                    .as_deref()
+                    .unwrap_or_default()
+                    .replace('"', "\"\"")
+            );
+            out += String::from_utf8_lossy(&csv(&block)).trim_start_matches('\u{feff}');
+        }
+        return out.into_bytes();
+    }
     if pages.first().is_some_and(Page::trial) {
         return csv(&[trial::flat(pages)]);
     }
@@ -644,7 +673,7 @@ fn period(a: &School, index: usize) -> Cell {
     let stamp = |n: usize| format!("{:02}:{:02}", n / 60, n % 60);
     Cell::label(ar(format!("{}\n{} – {}", index + 1, stamp(s), stamp(e))))
 }
-pub fn build(a: &School, kind: &str, selected: usize, o: &Options) -> Vec<Page> {
+fn build_grid(a: &School, kind: &str, selected: usize, o: &Options) -> Vec<Page> {
     if !matches!(kind, "class" | "teacher" | "all") {
         return vec![lists(a, kind)];
     }

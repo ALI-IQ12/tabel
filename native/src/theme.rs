@@ -1,7 +1,7 @@
 use crate::{pages::*, render::*, *};
 // Primary ink, accent, page and surface for each built-in light theme.
-pub const PALETTE: [(&str, u32, u32, u32, u32); 25] = [
-    ("بترولي", BRAND, PEACH, 0xf1f6f5, WHITE),
+pub const PALETTE: [(&str, u32, u32, u32, u32); 26] = [
+    ("أسود", BRAND, PEACH, 0xf6f6f7, WHITE),
     ("زمردي", 0x07594b, 0xa7efc6, 0xe9f5ef, WHITE),
     ("أزرق ملكي", 0x193c83, 0xb7d7ff, 0xeef3fd, WHITE),
     ("بنفسجي", 0x4e367f, 0xe1ccff, 0xf5f0fc, WHITE),
@@ -26,6 +26,7 @@ pub const PALETTE: [(&str, u32, u32, u32, u32); 25] = [
     ("توتي فخم", 0x923f74, 0xd98ab6, PAPER, WHITE),
     ("مشمشي لطيف", 0xbc735a, 0xf6b69c, PAPER, WHITE),
     ("أخضر الغابة", 0x306f5d, 0x7bb9a1, PAPER, WHITE),
+    ("بترولي", 0x143940, PEACH, 0xf1f6f5, WHITE),
 ];
 pub const SUBJECTS: [(&str, u32); 8] = [
     ("افتراضي", WHITE),
@@ -77,7 +78,7 @@ fn switch(b: &mut Board, y: f32, t: &str, cmd: &str, on: bool) {
     let track = R(32., y + 12., 52., 32.);
     b.fill(track, 16., if on { b.main } else { b.muted });
     if !on {
-        b.fill(track.pad(2.), 15., if b.dark { b.bg } else { b.bg })
+        b.fill(track.pad(2.), 15., b.bg)
     }
     b.fill(
         if on {

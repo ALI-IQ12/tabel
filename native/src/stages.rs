@@ -84,7 +84,7 @@ impl Stage {
         normalize(grade(a).0) == normalize(grade(b).0)
             || self.slot(a).is_some_and(|j| self.slot(b) == Some(j))
     }
-    fn slot(self, title: &str) -> Option<usize> {
+    pub(crate) fn slot(self, title: &str) -> Option<usize> {
         let value = normalize(grade(title).0);
         let base = match self {
             Self::Primary => value.strip_suffix(" ابتدائي"),

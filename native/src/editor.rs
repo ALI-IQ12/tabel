@@ -1,5 +1,5 @@
 //! One edit transaction. The system editor owns selection, composition and
-//! clipboard operations. Rust only receives a committed value or cancellation.
+//! clipboard operations. Only search fields stream intermediate IME updates.
 use crate::{field, Native};
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -99,6 +99,28 @@ impl Native {
     }
     pub fn edit_request(&self) -> Option<&EditRequest> {
         self.editor.as_ref()
+    }
+    pub(crate) fn inline_search(&self) -> bool {
+        self.editor
+            .as_ref()
+            .is_some_and(|e| e.kind == InputKind::Search)
+    }
+    #[cfg(any(test, target_os = "android"))]
+    pub(crate) fn live_query(&mut self, text: &str) -> bool {
+        let Some(e) = self.editor.as_ref().filter(|e| e.kind == InputKind::Search) else {
+            return false;
+        };
+        if text.len() > 600
+            || text.contains(['\n', '\r', '\0'])
+            || field(&self.form, &e.key) == text
+        {
+            return false;
+        }
+        self.form.insert(e.key.clone(), text.to_owned());
+        self.x = 0.;
+        self.y = 0.;
+        self.invalidate_page();
+        true
     }
     pub fn finish_edit(&mut self, value: Option<&str>) {
         let Some(edit) = self.editor.take() else {

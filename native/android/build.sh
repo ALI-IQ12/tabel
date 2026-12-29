@@ -10,7 +10,8 @@ package_flags=()
 if [[ "${JADWALI_BETA:-0}" == 1 ]]; then
  # Keep Java class paths and JNI descriptors unchanged. Only the install ID
  # and launcher name differ, so the stable installation keeps its data.
- sed -e 's/android:versionName="2.0.1"/android:versionName="2.0.1-ui.beta1"/' \
+ sed -e 's/android:versionName="2.0.1"/android:versionName="2.0.1-ui.beta2"/' \
+     -e 's/android:versionCode="123"/android:versionCode="124"/' \
      -e 's/android:label="جدولي المدرسي"/android:label="جدولي التجريبي"/' \
      "$manifest" > "$dir/AndroidManifest.xml"
  manifest="$dir/AndroidManifest.xml"

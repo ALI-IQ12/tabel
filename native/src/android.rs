@@ -305,6 +305,25 @@ fn import(
 // Android's text editor owns composition and selection. There is no
 // NativeActivity resume event when a dialog closes. Only poll while editing,
 // and never redraw the schedule on an idle input poll.
+fn close_search(app: &AndroidApp, ui: &mut Native) {
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }.unwrap();
+    let mut env = vm.attach_current_thread().unwrap();
+    let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+    let result: Jr<()> = env.with_local_frame(4, |env| {
+        let obj = env
+            .call_method(&activity, "closeSearchInput", "()Ljava/lang/String;", &[])?
+            .l()?;
+        if !obj.is_null() {
+            let text = JString::from(obj);
+            let value: String = env.get_string(&text)?.into();
+            ui.live_query(&value);
+        }
+        Ok(())
+    });
+    if result.is_err() {
+        let _ = env.exception_clear();
+    }
+}
 fn system_editor(app: &AndroidApp, ui: &mut Native, opened: &mut bool) -> bool {
     let Some(request) = ui.edit_request() else {
         return false;
@@ -342,7 +361,12 @@ fn system_editor(app: &AndroidApp, ui: &mut Native, opened: &mut bool) -> bool {
     });
     match result {
         Ok(None) => return false,
-        Ok(Some(text)) => ui.finish_edit(text.strip_prefix('1')),
+        Ok(Some(text)) => {
+            if let Some(live) = text.strip_prefix('2') {
+                return ui.live_query(live);
+            }
+            ui.finish_edit(text.strip_prefix('1'));
+        }
         Err(_) => {
             let _ = env.exception_clear();
             ui.finish_edit(None);
@@ -616,7 +640,11 @@ fn android_main(app: AndroidApp) {
         } else if held.is_some() && shown {
             Some(Duration::from_millis(32))
         } else if editing && shown {
-            Some(Duration::from_millis(80))
+            Some(Duration::from_millis(if ui.inline_search() {
+                32
+            } else {
+                80
+            }))
         } else if (ui.busy() || ui.auto_trial()) && (shown || session.is_some()) {
             Some(Duration::from_millis(if ui.app.manager.throttled {
                 18
@@ -697,6 +725,18 @@ fn android_main(app: AndroidApp) {
         if inputs {
             if let Ok(mut events) = app.input_events_iter() {
                 while events.next(|event| {
+                    if ui.inline_search() {
+                        // A tap on a live result must work on the first press.
+                        // Let Rust own the upcoming gesture after detaching the IME.
+                        if matches!(&event,InputEvent::MotionEvent(ev) if ev.action()==MotionAction::Down)
+                            || matches!(&event,InputEvent::KeyEvent(ev) if ev.key_code()==Keycode::Back && ev.action()==KeyAction::Up) {
+                            if editing {close_search(&app,&mut ui);}
+                            ui.finish_edit(None);
+                            editing=false;
+                            draw=true;
+                            if matches!(&event,InputEvent::KeyEvent(_)){return InputStatus::Handled;}
+                        } else {return InputStatus::Unhandled;}
+                    }
                     if editing || ui.edit_request().is_some() {
                         return InputStatus::Unhandled;
                     }

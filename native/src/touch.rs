@@ -194,17 +194,27 @@ impl Native {
                 },
                 false,
             );
+            let selected = self.app.highlight == Some(*s);
+            b.fill(r, 12., if selected { fg } else { b.edge });
             b.fill(
-                r,
-                12.,
-                if self.app.highlight == Some(*s) {
-                    fg
-                } else {
-                    bg
-                },
+                r.pad(if selected { 1.8 } else { 0.8 }),
+                11.,
+                if selected { bg } else { b.surface },
             );
-            b.fill(r.pad(2.), 10., bg);
-            b.mid(r.pad(4.), &sub.name, 13., fg, true);
+            let marker = R(r.0 + r.2 - 33., r.1 + 8., 24., 25.);
+            b.fill(marker, 8., bg);
+            if selected {
+                b.icon(marker, 0xe070, 15., fg)
+            } else {
+                b.fill(marker.pad(6.), 4., fg);
+            }
+            b.rt(
+                R(r.0 + 6., r.1, r.2 - 46., r.3),
+                &sub.name,
+                12.8,
+                if selected { fg } else { b.ink },
+                true,
+            );
             b.hit(r, format!("highlight:{s}"));
         }
         *y += height + 12.;

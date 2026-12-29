@@ -101,6 +101,89 @@ public final class MainActivity extends NativeActivity implements Runnable,
     private AlertDialog dialog;
     private EditText editor;
 
+    // NativeActivity paints the search field and results on its own surface.
+    // This view supplies only the Android IME connection, never a dialog.
+    private EditText searchInput;
+    private String pendingQuery;
+    private boolean editorQueued;
+
+    private void attachSearchInput() {
+        final EditText input = new EditText(this) {
+            @Override public boolean onKeyPreIme(int key, KeyEvent event) {
+                if (key == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+                    finishSearchInput(this);
+                    return true;
+                }
+                return super.onKeyPreIme(key, event);
+            }
+        };
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setSingleLine(true);
+        input.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(160)});
+        input.setText(initialText);
+        input.setSelection(input.length());
+        initialText = null;
+        input.setAlpha(0f);
+        input.setFocusableInTouchMode(true);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        input.setContentDescription("بحث");
+        addContentView(input, new FrameLayout.LayoutParams(1, 1));
+        searchInput = input;
+        pendingQuery = input.getText().toString();
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence t,int s,int n,int a) {}
+            public void onTextChanged(CharSequence t,int s,int b,int n) {}
+            public void afterTextChanged(android.text.Editable value) {
+                synchronized(MainActivity.this) {
+                    if (searchInput != input) return;
+                    pendingQuery = value.toString();
+                    textResult = "2" + pendingQuery;
+                }
+            }
+        });
+        input.setOnEditorActionListener(this);
+        input.requestFocus();
+        input.post(new Runnable() {
+            public void run() {
+                if (input == searchInput && input.isAttachedToWindow()) {
+                    getSystemService(android.view.inputmethod.InputMethodManager.class)
+                            .showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+                }
+            }
+        });
+    }
+    private synchronized void finishSearchInput(EditText who) {
+        if (who != searchInput || who == null) return;
+        String result = closeSearchInput();
+        textResult = "1" + result;
+    }
+    public synchronized String closeSearchInput() {
+        final EditText old = searchInput;
+        if (old == null) {
+            // A rapid second tap can arrive before the UI thread has attached the IME.
+            if (inputKind == 4 && editorQueued) {
+                editorQueued = false;
+                pendingQuery = initialText;
+                initialText = null;
+            }
+            return pendingQuery;
+        }
+        searchInput = null;
+        textResult = null;
+        runOnUiThread(new Runnable() {
+            public void run() {
+                if (old.isAttachedToWindow()) {
+                    getSystemService(android.view.inputmethod.InputMethodManager.class)
+                            .hideSoftInputFromWindow(old.getWindowToken(), 0);
+                    old.clearFocus();
+                    ((android.view.ViewGroup)old.getParent()).removeView(old);
+                }
+            }
+        });
+        return pendingQuery;
+    }
+
     // Keep the other flags, including Android's edge-to-edge layout, intact.
     public void setDarkStatusIcons(final boolean dark) {
         runOnUiThread(new Runnable() {
@@ -120,12 +203,19 @@ public final class MainActivity extends NativeActivity implements Runnable,
         inputKind = kind;
         night = dark;
         textResult = null;
+        editorQueued = true;
         runOnUiThread(this);
     }
 
     @Override public synchronized void run() {
+        if (!editorQueued) return;
+        editorQueued = false;
         if (isFinishing() || isDestroyed()) {
             textResult = "0";
+            return;
+        }
+        if (inputKind == 4) {
+            attachSearchInput();
             return;
         }
         int style = night ? android.R.style.Theme_Material_Dialog_Alert
@@ -160,7 +250,7 @@ public final class MainActivity extends NativeActivity implements Runnable,
         editor.setSelection(editor.length());
         editor.setSelectAllOnFocus(inputKind >= 1 && inputKind <= 3);
         editor.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI |
-                (inputKind == 4 ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_DONE));
+                EditorInfo.IME_ACTION_DONE);
         editor.setOnEditorActionListener(this);
         float dp = getResources().getDisplayMetrics().density;
         int inset = Math.round(20 * dp);
@@ -175,22 +265,22 @@ public final class MainActivity extends NativeActivity implements Runnable,
         int headingInset = (int)(20 * getResources().getDisplayMetrics().density);
         heading.setPadding(headingInset, headingInset, headingInset, 0);
         dialog = builder.setCustomTitle(heading).setView(panelContent)
-                .setPositiveButton(inputKind == 4 ? "بحث" : "تم", this)
+                .setPositiveButton("تم", this)
                 .setNegativeButton("إلغاء", this).create();
         dialog.setOnDismissListener(this);
         dialog.getWindow().getDecorView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         GradientDrawable panel = new GradientDrawable();
         panel.setColor(night ? 0xff000000 : 0xffffffff);
         panel.setCornerRadius(22 * dp);
-        panel.setStroke(Math.max(1, Math.round(dp)), night ? 0xff29363a : 0xffdde7e5);
+        panel.setStroke(Math.max(1, Math.round(dp)), night ? 0xff323236 : 0xffe5e5e9);
         dialog.getWindow().setBackgroundDrawable(panel);
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         dialog.show();
-        int accent = night ? 0xff80dfc6 : 0xff087766;
+        int accent = night ? 0xffffbd8b : 0xff19191c;
         editor.setBackgroundTintList(android.content.res.ColorStateList.valueOf(accent));
-        editor.setTextColor(night ? 0xfff1f6f6 : 0xff172f33);
-        heading.setTextColor(night ? 0xfff1f6f6 : 0xff172f33);
+        editor.setTextColor(night ? 0xfff5f5f7 : 0xff19191c);
+        heading.setTextColor(night ? 0xfff5f5f7 : 0xff19191c);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(accent);
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(accent);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTypeface(alex);
@@ -202,7 +292,8 @@ public final class MainActivity extends NativeActivity implements Runnable,
         if (action == EditorInfo.IME_ACTION_DONE || action == EditorInfo.IME_ACTION_SEARCH
                 || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
                     && event.getAction() == KeyEvent.ACTION_DOWN)) {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            if (field == searchInput) finishSearchInput(searchInput);
+            else if (dialog != null) dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
             return true;
         }
         return false;
@@ -228,6 +319,7 @@ public final class MainActivity extends NativeActivity implements Runnable,
     }
 
     @Override protected void onDestroy() {
+        closeSearchInput();
         if (dialog != null) dialog.dismiss();
         super.onDestroy();
     }

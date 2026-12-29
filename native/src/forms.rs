@@ -384,7 +384,7 @@ impl Native {
             _ => {}
         }
     }
-    pub(crate) fn teacher_sheet(&self, b: &mut Board) -> (f32, f32) {
+    pub(crate) fn teacher_sheet(&mut self, b: &mut Board) -> (f32, f32) {
         let width = b.w.min(560.);
         let left = (b.w - width) * 0.5;
         let top = (b.h * 0.1).round();
@@ -392,8 +392,8 @@ impl Native {
         b.hits.clear();
         b.alpha(R(0., 0., b.w, b.h), 0., SCRIM, 112);
         b.hit(R(0., 0., b.w, b.h), "back");
+        b.hit(R(left, top, width, b.h - top), "");
         let mut sheet = Board::screen(b.f, width, b.h - top, b.scale);
-        sheet.bg = b.bg;
         sheet.surface = b.surface;
         sheet.ink = b.ink;
         sheet.main = b.main;
@@ -406,9 +406,10 @@ impl Native {
         sheet.weight = b.weight;
         sheet.zoom = b.zoom;
         sheet.radius = 12.;
-        sheet.fill(R(0., 0., width, sheet.h + 24.), 23., sheet.surface);
-        sheet.hit(R(0., 0., width, sheet.h), "");
-        let (bottom, _) = self.dialog(&mut sheet);
+        sheet.bg = sheet.surface;
+        sheet.viewport_h = 0.;
+        let (bottom, _) = self.scroll_page(&mut sheet);
+        self.dialog_content(&mut sheet, 2);
         let (hits, px) = (sheet.hits, sheet.px);
         b.px.draw_pixmap(
             (left * b.scale).round() as i32,
@@ -432,7 +433,8 @@ impl Native {
         let f = &self.form;
         let (k, id, i) = parts(&app.modal);
         let w = b.w;
-        let mut top = (if k == "teacher" { 80. } else { 89. }) - self.y;
+        let inset = (b.viewport_h * 0.10).round();
+        let mut top = (if k == "teacher" { inset + 80. } else { 89. }) - self.y;
         let y = &mut top;
         let heading = match k {
             "school" => "المدرسة وأوقات الدوام",
@@ -630,7 +632,11 @@ impl Native {
                             "scope-s" => a.subjects.iter().map(|x| &x.name).collect(),
                             _ => a.teachers.iter().map(|x| &x.name).collect(),
                         };
-                        let mut order = (0..names.len()).collect::<Vec<_>>();
+                        let mut order = if id == "c" {
+                            reports::ordered(a)
+                        } else {
+                            (0..names.len()).collect::<Vec<_>>()
+                        };
                         if id == "t" && app.page == "reports" {
                             order.sort_by_key(|&j| names[j]);
                         }
@@ -655,7 +661,13 @@ impl Native {
                     button(b, y, "حفظ", "submit", true)
                 }
                 "search" => {
-                    input(b, y, f, "q", "ابحث عن معلم أو صف أو مادة");
+                    self.query_box(
+                        b,
+                        R(15., *y, w - 30., 50.),
+                        "q",
+                        "ابحث عن معلم أو صف أو مادة",
+                    );
+                    *y += 62.;
                     let q = field(f, "q");
                     let search = review::normalize(q);
                     if let Some((kind, subject)) = review::request(a, q) {
@@ -917,19 +929,19 @@ impl Native {
             return (top, w);
         }
         if k == "teacher" {
-            b.fill(R(0., 0., w, 61.), 23., b.surface);
-            b.fill(R(0., 28., w, 34.), 0., b.surface);
-            b.hit(R(0., 0., w, 62.), "");
+            b.fill(R(0., inset, w, 61.), 23., b.surface);
+            b.fill(R(0., inset + 28., w, 35.), 0., b.surface);
+            b.hit(R(0., inset, w, 62.), "");
             b.rt(
-                R(70., 6., w - 88., 50.),
+                R(70., inset + 6., w - 88., 50.),
                 heading,
                 crate::render::SECTION,
                 b.ink,
                 true,
             );
-            let close = R(10., 7., 48., 48.);
+            let close = R(10., inset + 7., 48., 48.);
             b.sheet_close(close, "back");
-            b.fill(R(0., 61., w, 1.), 0., b.edge);
+            b.fill(R(0., inset + 61., w, 1.), 0., b.edge);
             return (top, w);
         }
         b.fill(R(0., 0., w, 73.), 0., b.surface);

@@ -22,6 +22,33 @@ pub(crate) fn short_class(label: &str) -> String {
         format!("{grade} · {section}")
     }
 }
+fn setup_row_height(goals: bool) -> f32 {
+    if goals {
+        51.
+    } else {
+        65.
+    }
+}
+fn matrix_name(a: &School, id: usize, narrow: bool) -> String {
+    let cl = &a.classes[id];
+    let (name, section) = reports::grade(&cl.name);
+    if section.is_empty()
+        || a.classes
+            .iter()
+            .filter(|other| reports::grade(&other.name).0 == name)
+            .take(2)
+            .count()
+            == 1
+    {
+        return name.to_owned();
+    }
+    if narrow {
+        if let Some(n) = stages::Stage::of(cl).slot(name) {
+            return ar(format!("{} {section}", n + 1));
+        }
+    }
+    format!("{name} {section}")
+}
 pub(crate) fn lesson_colors(subject: &Subject, surface: u32, dark: bool) -> (u32, u32) {
     if let Some(bg) = subject.tint {
         if dark {
@@ -234,10 +261,9 @@ impl Native {
         match key {
             "banclass" => std::iter::once((0, "جميع الصفوف"))
                 .chain(
-                    a.classes
-                        .iter()
-                        .enumerate()
-                        .map(|(i, c)| (i + 1, c.name.as_str())),
+                    reports::ordered(a)
+                        .into_iter()
+                        .map(|i| (i + 1, a.classes[i].name.as_str())),
                 )
                 .collect(),
             "banday" => std::iter::once((0, "جميع الأيام"))
@@ -517,9 +543,9 @@ impl Native {
             b.fill(R(0., 0., w, top), 0., b.bg);
             let deep = if b.main == BRAND {
                 if b.dark {
-                    0x14363b
+                    0x101012
                 } else {
-                    0x1e5055
+                    0x17171a
                 }
             } else {
                 mix(bar, WHITE, 7)
@@ -770,7 +796,12 @@ impl Native {
         let a = self.app.a();
         let w = b.w;
         let teacher = self.app.mode == "teacher" && !today;
-        let cols = if today { a.classes.len() } else { a.days.len() };
+        let order = if today {
+            reports::ordered(a)
+        } else {
+            Vec::new()
+        };
+        let cols = if today { order.len() } else { a.days.len() };
         if cols == 0
             || !today
                 && (if teacher {
@@ -850,22 +881,10 @@ impl Native {
                 continue;
             }
             if today {
-                let label = &a.classes[j].name;
-                let grade = reports::grade(label).0;
-                let title = if a
-                    .classes
-                    .iter()
-                    .filter(|cl| reports::grade(&cl.name).0 == grade)
-                    .take(2)
-                    .count()
-                    > 1
-                {
-                    label.as_str()
-                } else {
-                    grade
-                };
-                b.text(R(x + 1., *y, cw - 2., 30.), title, 12., b.ink, 1, 0);
-                b.hit(R(x, *y, cw, height), format!("find:week:{j}"))
+                let c = order[j];
+                let title = matrix_name(a, c, cw < 78.);
+                b.text(R(x + 1., *y, cw - 2., 30.), &title, 12.5, b.ink, 2, 0);
+                b.hit(R(x, *y, cw, height), format!("find:week:{c}"))
             }
             for p in 0..rows {
                 let k = (if today {
@@ -874,7 +893,7 @@ impl Native {
                     a.days[j]
                 }) * 16
                     + p;
-                let c = if today { j } else { self.app.c };
+                let c = if today { order[j] } else { self.app.c };
                 let r = R(x, *y + 32. + h * p as f32, cw, h).pad(1.8);
                 if teacher
                     && !a
@@ -1708,6 +1727,30 @@ impl Native {
         }
         *top = y + 258.;
     }
+    pub(crate) fn query_box(&self, b: &mut Board, r: R, key: &str, hint: &str) {
+        let text = field(&self.form, key);
+        let focused = self.inline_search();
+        b.fill(r, 14., if focused { b.accent } else { b.edge });
+        b.fill(r.pad(if focused { 1.6 } else { 1. }), 13., b.surface);
+        b.icon(R(r.0 + r.2 - 40., r.1, 33., r.3), 0xe154, 17., b.muted);
+        let area = R(r.0 + 43., r.1, r.2 - 89., r.3);
+        b.rt(
+            area,
+            if text.is_empty() { hint } else { text },
+            14.,
+            if text.is_empty() { b.muted } else { b.ink },
+            !text.is_empty(),
+        );
+        if focused && text.is_empty() {
+            b.fill(R(r.0 + r.2 - 43., r.1 + 12., 1.5, r.3 - 24.), 1., b.accent)
+        }
+        b.hit(r, format!("edit:{key}"));
+        if !text.is_empty() {
+            let x = R(r.0 + 2., r.1, 41., r.3);
+            b.icon(x, 0xe1b1, 16., b.muted);
+            b.hit(x, format!("reset-query:{key}"))
+        }
+    }
     fn people_page(&self, b: &mut Board, y: &mut f32) {
         let a = self.app.a();
         let w = b.w;
@@ -1760,16 +1803,7 @@ impl Native {
             );
             *y += 58.;
             let query = field(&self.form, "filter");
-            b.btn(
-                R(14., *y, w - 28., 45.),
-                if query.is_empty() {
-                    "ابحث بالاسم ..."
-                } else {
-                    query
-                },
-                "edit:filter",
-                false,
-            );
+            self.query_box(b, R(14., *y, w - 28., 45.), "filter", "ابحث عن صف أو شعبة");
             *y += 58.;
             let query = review::normalize(query);
             let before = *y;
@@ -1870,18 +1904,45 @@ impl Native {
                 }
                 *y += 142.;
                 if open {
-                    for &i in ids {
+                    let ordered = reports::ordered(a);
+                    for i in ordered.into_iter().filter(|i| ids.contains(i)) {
                         let cl = &a.classes[i];
-                        b.row(
-                            R(22., *y, w - 44., 74.),
-                            GLYPHS[2],
-                            2,
-                            &cl.name,
-                            &ar(format!("{} حصة في الأسبوع", cl.goals.iter().sum::<usize>())),
-                            format!("open:class:{i}"),
+                        let (grade, section) = reports::grade(&cl.name);
+                        let card = R(20., *y, w - 60., 69.);
+                        let bg = if b.dark { 0x142d2b } else { 0xe3f4ef };
+                        let text = if b.dark { 0x9ee6d5 } else { 0x115e52 };
+                        let line = if b.dark { 0x347c70 } else { 0x87c7b7 };
+                        let stem = w - 28.;
+                        b.fill(R(stem, *y - 14., 2., 50.), 1., line);
+                        b.fill(R(w - 40., *y + 33., 14., 2.), 1., line);
+                        b.fill(card, 16., bg);
+                        let badge = R(w - 96., *y + 11., 45., 46.);
+                        b.fill(badge, 14., if b.dark { 0x215049 } else { 0xbfe6da });
+                        b.mid(
+                            badge.pad(3.),
+                            if section.is_empty() { "–" } else { section },
+                            19.,
+                            text,
+                            true,
                         );
-                        *y += 83.;
+                        let title = if section.is_empty() {
+                            cl.name.clone()
+                        } else {
+                            format!("الشعبة {section} · {grade}")
+                        };
+                        b.rt(R(65., *y + 8., w - 173., 27.), &title, 14., text, true);
+                        b.rt(
+                            R(65., *y + 34., w - 173., 23.),
+                            &ar(format!("{} حصة في الأسبوع", cl.goals.iter().sum::<usize>())),
+                            11.5,
+                            text,
+                            false,
+                        );
+                        b.icon(R(27., *y + 12., 36., 45.), 0xe4f4, 16., text);
+                        b.hit(card, format!("open:class:{i}"));
+                        *y += 78.;
                     }
+                    *y += 6.;
                 }
             }
             if *y == before {
@@ -1910,18 +1971,19 @@ impl Native {
             true,
         );
         *y += 60.;
-        let query = field(&self.form, "filter");
-        b.btn(
+        let query = review::normalize(field(&self.form, "filter"));
+        self.query_box(
+            b,
             R(28., *y, w - 56., 48.),
-            if query.is_empty() {
-                "ابحث بالاسم ..."
+            "filter",
+            if kind == "teacher" {
+                "ابحث باسم المعلم أو المادة"
             } else {
-                query
+                "ابحث باسم المادة"
             },
-            "edit:filter",
-            false,
         );
         *y += 76.;
+        let before = *y;
         for i in 0..items {
             let (name, sub) = match k {
                 "teachers" => {
@@ -1950,7 +2012,10 @@ impl Native {
                     )),
                 ),
             };
-            if !name.contains(query) && !sub.contains(query) {
+            if !query.is_empty()
+                && !review::normalize(name).contains(&query)
+                && !review::normalize(&sub).contains(&query)
+            {
                 continue;
             }
             let top = *y;
@@ -2135,6 +2200,9 @@ impl Native {
                 }
             }
             *y += h + 16.;
+        }
+        if *y == before && !query.is_empty() {
+            note(b, y, "لا توجد نتائج. جرّب اسمًا آخر.");
         }
     }
     fn selection_toolbar(&self, b: &mut Board) {
@@ -2372,86 +2440,328 @@ impl Native {
         }
         (y, wide)
     }
-    fn matrix_page(&self, b: &mut Board, mut y: f32) -> (f32, f32) {
-        let a = self.app.a();
-        let pg = self.app.page.as_str();
-        let w = b.w;
-
-        let goals = pg == "matrix";
-        let form = &self.form;
-        if goals {
-            label(b, &mut y, "النصاب لكل صف ومادة")
+    // Keep the day/section labels above the same columns while the list scrolls.
+    pub(crate) fn fixed_matrix_header(&self, b: &mut Board, top: f32) {
+        let Some(y) = b.anchors.matrix else { return };
+        if y >= top || b.h < 245. {
+            return;
         }
+        let a = self.app.a();
+        let goals = self.app.page == "matrix";
         let rows = if goals {
             a.subjects.len()
         } else {
             a.classes.len()
         };
-        let cols = if goals { a.classes.len() } else { a.days.len() };
-        let first = 118.;
-        let cw = if goals {
-            68.
-        } else {
-            ((w - 42. - first) / cols.max(1) as f32).max(125.)
-        };
-        let wide = first + cw * cols as f32 + 42.;
-        if rows > 0 && cols > 0 {
-            b.anchors.matrix = Some(y);
+        let row_h = setup_row_height(goals);
+        if y + 50. + rows as f32 * row_h <= top + 50. {
+            return;
         }
-        for i in 0..=rows {
-            for j in 0..cols {
-                let r = R(w - 19. - first - (j + 1) as f32 * cw + self.x, y, cw, 52.).pad(3.);
-                if i == 0 {
-                    let text = if goals {
-                        {
-                            let label = &a.classes[j].name;
-                            let grade = reports::grade(label).0;
-                            if a.classes
-                                .iter()
-                                .filter(|cl| reports::grade(&cl.name).0 == grade)
-                                .count()
-                                > 1
-                            {
-                                label
-                            } else {
-                                grade
-                            }
-                        }
-                    } else {
-                        DAYS[a.days[j]]
-                    };
-                    b.mid(r, text, 13., b.ink, true);
+        let panel = R(0., top, b.w, 50.);
+        b.fill(panel, 0., b.bg);
+        b.hit(panel, "");
+        self.matrix_header(b, top, &reports::ordered(a));
+    }
+    fn matrix_header(&self, b: &mut Board, y: f32, ids: &[usize]) -> (f32, f32, usize, f32, f32) {
+        let a = self.app.a();
+        let goals = self.app.page == "matrix";
+        let cols = if goals { ids.len() } else { a.days.len() };
+        let w = b.w;
+        let first = if goals {
+            (w * 0.27).clamp(92., 137.)
+        } else {
+            (w * 0.266).clamp(86., 128.)
+        };
+        let edge = w - 15. - first;
+        let space = edge - 15.;
+        let min = if goals { 42. } else { 112. };
+        let count = ((space / min).floor() as usize).clamp(1, cols);
+        let cw = space / count as f32;
+        let x0 = self.x.min((cols - count) as f32 * cw);
+
+        let ink = if b.dark { 0x25272c } else { b.main };
+        b.fill(R(15., y + 1., w - 30., 49.), 16., ink);
+        b.fill(R(15., y + 21., w - 30., 29.), 0., ink);
+        for col in 0..cols {
+            let x = edge - (col + 1) as f32 * cw + x0;
+            if x >= edge || x + cw <= 15. {
+                continue;
+            }
+            let label = if goals {
+                matrix_name(a, ids[col], true)
+            } else {
+                DAYS[a.days[col]].to_owned()
+            };
+            b.mid(
+                R(x + 2., y + 4., cw - 4., 42.),
+                &label,
+                if goals { 12. } else { 14. },
+                WHITE,
+                true,
+            );
+        }
+        b.fill(R(edge, y + 1., first - 16., 49.), 0., ink);
+        b.mid(
+            R(edge, y + 4., first, 42.),
+            if goals { "المادة" } else { "الصف" },
+            14.,
+            PEACH,
+            true,
+        );
+        b.fill(R(0., y, 15., 50.), 0., b.bg);
+        (first, edge, count, cw, x0)
+    }
+
+    fn matrix_page(&self, b: &mut Board, mut y: f32) -> (f32, f32) {
+        let a = self.app.a();
+        let goals = self.app.page == "matrix";
+        let ids = reports::ordered(a);
+        let (rows, cols) = if goals {
+            (a.subjects.len(), ids.len())
+        } else {
+            (ids.len(), a.days.len())
+        };
+        let w = b.w;
+        if rows == 0 || cols == 0 {
+            let need_class = ids.is_empty();
+            note(
+                b,
+                &mut y,
+                if need_class {
+                    "أضف شعبة لعرض الجدول."
+                } else if goals {
+                    "أضف المواد لتحديد عدد الحصص."
                 } else {
-                    let id = if goals {
-                        format!("g{j}_{}", i - 1)
-                    } else {
-                        format!("l{}_{}", i - 1, a.days[j])
-                    };
-                    if goals {
-                        b.btn(r, field(form, &id), format!("edit:{id}"), false);
-                    } else {
-                        counter(b, r, &id, n(form, &id), MAX_DAILY);
+                    "حدّد أيام الدوام أولًا."
+                },
+            );
+            button(
+                b,
+                &mut y,
+                if need_class {
+                    "الصفوف والشعب"
+                } else if goals {
+                    "المواد الدراسية"
+                } else {
+                    "المدرسة وأوقات الدوام"
+                },
+                if need_class {
+                    "nav:classes"
+                } else if goals {
+                    "nav:subjects"
+                } else {
+                    "nav:school"
+                },
+                true,
+            );
+            return (y, w);
+        }
+        let tot = if goals {
+            ids.iter()
+                .map(|c| {
+                    (0..rows)
+                        .map(|s| n(&self.form, &format!("g{c}_{s}")))
+                        .sum::<usize>()
+                })
+                .sum::<usize>()
+        } else {
+            ids.iter()
+                .map(|c| {
+                    a.days
+                        .iter()
+                        .map(|d| n(&self.form, &format!("l{c}_{d}")))
+                        .sum::<usize>()
+                })
+                .sum()
+        };
+        let info = if goals {
+            "النصاب لكل صف ومادة"
+        } else {
+            "أيام الدوام"
+        };
+        b.rt(R(116., y, w - 133., 35.), info, 15., b.ink, true);
+        let total = R(15., y, 95., 34.);
+        b.fill(total, 12., mix(b.surface, b.accent, 10));
+        b.mid(total, &ar(format!("{tot} حصة")), 12., b.accent, true);
+        y += 46.;
+        let row_h = setup_row_height(goals);
+        let height = rows as f32 * row_h + 54.;
+        b.anchors.matrix = Some(y);
+        b.card(R(14., y, w - 28., height));
+        let (first, edge, count, cw, x0) = self.matrix_header(b, y, &ids);
+        for i in 0..rows {
+            let top = y + 50. + row_h * i as f32;
+            if !b.visible(R(0., top, w, row_h)) {
+                continue;
+            }
+            let line = if i % 2 == 0 {
+                b.surface
+            } else {
+                mix(b.surface, b.bg, 67)
+            };
+            b.fill(R(15., top, w - 30., row_h), 0., line);
+            for j in 0..cols {
+                let x = edge - (j + 1) as f32 * cw + x0;
+                if x >= edge || x + cw <= 15. {
+                    continue;
+                }
+                let r = R(x, top, cw, row_h);
+                if goals {
+                    let key = format!("g{}_{i}", ids[j]);
+                    let amount = n(&self.form, &key);
+                    let cell = r.pad(3.);
+                    b.fill(
+                        cell,
+                        10.,
+                        if amount == 0 {
+                            b.edge
+                        } else {
+                            mix(b.surface, b.accent, 13)
+                        },
+                    );
+                    b.fill(
+                        cell.pad(1.),
+                        9.,
+                        if amount == 0 {
+                            line
+                        } else {
+                            mix(b.surface, b.accent, 5)
+                        },
+                    );
+                    b.mid(
+                        cell,
+                        &ar(amount),
+                        15.,
+                        if amount == 0 { b.muted } else { b.ink },
+                        true,
+                    );
+                    b.hit(r, format!("edit:{key}"));
+                } else {
+                    let key = format!("l{}_{}", ids[i], a.days[j]);
+                    let amount = n(&self.form, &key);
+                    let tray = R(x + 4., top + 9., cw - 8., 46.);
+                    b.fill(
+                        tray,
+                        14.,
+                        if amount > 6 {
+                            mix(b.surface, PEACH, 45)
+                        } else {
+                            b.edge
+                        },
+                    );
+                    b.fill(
+                        tray.pad(1.),
+                        13.,
+                        if amount > 6 {
+                            mix(b.surface, PEACH, 18)
+                        } else {
+                            b.surface
+                        },
+                    );
+                    let size = (cw * 0.35).min(44.);
+                    b.mid(tray, &ar(amount), 16., b.ink, true);
+                    for (xx, label, add, on) in [
+                        (x + 4., "−", 0, amount > 0),
+                        (x + cw - 4. - size, "+", 1, amount < MAX_DAILY),
+                    ] {
+                        let hit = R(xx, top + 6., size, 52.);
+                        let chip = R(xx + 3., top + 14., size - 6., 36.);
+                        let color = if add == 1 { b.accent } else { b.muted };
+                        b.fill(chip, 10., mix(b.surface, color, if on { 11 } else { 3 }));
+                        b.mid(chip, label, 20., if on { color } else { b.edge }, true);
+                        if on {
+                            b.hit(hit, format!("counter:{key}:{add}:{MAX_DAILY}"))
+                        }
                     }
                 }
             }
-            let r = R(w - 21. - first, y, first + 21., 52.);
-            b.fill(r, 0., b.surface);
+            let r = R(edge, top, first, row_h);
+            b.fill(r, 0., line);
             b.hit(r, "");
-            let t = if i == 0 {
-                if goals {
-                    "المادة"
-                } else {
-                    "الصف"
-                }
-            } else if goals {
-                &a.subjects[i - 1].name
+            if goals {
+                let (fg, _) = self.card_colors(
+                    b,
+                    Lesson {
+                        c: 0,
+                        t: 0,
+                        s: i,
+                        k: 0,
+                        lock: false,
+                    },
+                    false,
+                );
+                b.fill(R(w - 23., top + 15., 3., row_h - 30.), 2., fg);
+                b.rt(
+                    R(edge + 3., top + 1., first - 15., row_h - 2.),
+                    &a.subjects[i].name,
+                    12.,
+                    b.ink,
+                    true,
+                );
             } else {
-                &a.classes[i - 1].name
-            };
-            b.mid(R(r.0, y, first, 52.).pad(3.), t, 12., b.ink, true);
+                let c = ids[i];
+                let sum: usize = a
+                    .days
+                    .iter()
+                    .map(|d| n(&self.form, &format!("l{c}_{d}")))
+                    .sum();
+                b.mid(
+                    R(edge + 2., top + 8., first - 4., 25.),
+                    &matrix_name(a, c, false),
+                    13.,
+                    b.ink,
+                    true,
+                );
+                b.mid(
+                    R(edge, top + 33., first, 22.),
+                    &ar(format!("{sum} حصة")),
+                    11.5,
+                    b.muted,
+                    false,
+                );
+            }
+            b.fill(R(16., top, w - 32., 0.7), 0., b.edge);
+        }
+        // Keep panned controls inside the card, including their touch areas.
+        for (r, cmd) in &mut b.hits {
+            if cmd.starts_with("edit:g") || cmd.starts_with("counter:l") {
+                let right = (r.0 + r.2).min(edge);
+                r.0 = r.0.max(15.);
+                r.2 = (right - r.0).max(0.);
+            }
+        }
+        for x in [0., w - 15.] {
+            b.fill(R(x, y, 15., height), 0., b.bg)
+        }
+        b.fill(R(edge, y + 50., 1., height - 53.), 0., b.edge);
+        y += height + 10.;
+        if count < cols {
+            let lo = (x0 / cw).round() as usize;
+            for (x, icon, next, active) in [
+                (w - 61., 0xe073, lo.saturating_sub(count), lo > 0),
+                (
+                    15.,
+                    0xe072,
+                    (lo + count).min(cols - count),
+                    lo + count < cols,
+                ),
+            ] {
+                let hit = R(x, y, 46., 44.);
+                b.fill(hit.pad(1.), 13., b.surface);
+                b.icon(hit, icon, 16., if active { b.accent } else { b.edge });
+                if active {
+                    b.hit(hit, format!("matrix-x:{}", next as f32 * cw))
+                }
+            }
+            b.mid(
+                R(63., y, w - 126., 44.),
+                &ar(format!("{} – {} من {cols}", lo + 1, lo + count)),
+                13.,
+                b.ink,
+                true,
+            );
             y += 52.;
         }
-        y += 15.;
         button(
             b,
             &mut y,
@@ -2460,10 +2770,10 @@ impl Native {
             } else {
                 "حفظ الحصص اليومية"
             },
-            pg,
+            &self.app.page,
             true,
         );
-        if pg == "limits" {
+        if !goals {
             button(
                 b,
                 &mut y,
@@ -2472,7 +2782,7 @@ impl Native {
                 false,
             )
         }
-        (y, wide)
+        (y, w + (cols - count) as f32 * cw)
     }
     fn operations(&self, b: &mut Board, y: &mut f32) {
         let a = self.app.a();

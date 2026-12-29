@@ -1352,7 +1352,10 @@ impl Native {
             self.app.report.as_str(),
             "all" | "library" | "class" | "teacher"
         );
-        let size = 527. - if data { 0. } else { 61. } - if o.format == 0 { 0. } else { 62. };
+        let split = reports::can_split(self.app.a(), &self.app.report);
+        let offset = if split { 90. } else { 0. };
+        let size =
+            527. + offset - if data { 0. } else { 61. } - if o.format == 0 { 0. } else { 62. };
         let unit = (b.h / size).min(1.);
         let y = b.h - size * unit;
         let w = b.w;
@@ -1392,11 +1395,28 @@ impl Native {
             o.format,
             "format",
         );
-        let r = rect(18., 277., w - 36., 46.);
+        if split {
+            b.rt(
+                rect(18., 267., w - 36., 30.),
+                "ترتيب الشعب",
+                14.,
+                b.ink,
+                false,
+            );
+            tabs(
+                b,
+                rect(18., 299., w - 36., 54.),
+                &["متجاورة حسب الصف", "ورقة لكل شعبة"],
+                o.by_section as usize,
+                "sections",
+            );
+        }
+        let r = rect(18., 277. + offset, w - 36., 46.);
         b.alpha(r, 14., b.main, 21);
         b.mid(
             r.pad(6.),
             &match o.format {
+                _ if split && o.by_section => "تُجمع صفوف الشعبة أ معًا، ثم صفوف ب وهكذا.".into(),
                 0 => "عاين المستند قبل الطباعة أو احفظه بصيغة PDF.".into(),
                 3 => "تُحفظ البيانات في جدول نصي دون تنسيق الورق.".into(),
                 _ => format!("احفظ التقرير بصيغة {}.", reports::FORMATS[o.format]),
@@ -1405,7 +1425,7 @@ impl Native {
             b.accent,
             false,
         );
-        let mut pos = 338.;
+        let mut pos = 338. + offset;
         if o.format == 0 {
             b.btn(
                 rect(18., pos, w - 36., 46.),

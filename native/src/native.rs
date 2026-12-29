@@ -131,12 +131,18 @@ impl Native {
         matches!(self.app.modal.as_str(), "running" | "trial")
     }
     pub(crate) fn displayed_pages(&self) -> &[reports::Page] {
-        self.report_pages.get_or_init(|| self.report())
+        self.report_pages
+            .get_or_init(|| self.report_for(self.app.modal == "print"))
     }
     pub(crate) fn active_report_page(&self) -> Option<&reports::Page> {
         self.report_pages.get()?.first()
     }
     pub fn report(&self) -> Vec<reports::Page> {
+        self.report_for(true)
+    }
+    fn report_for(&self, printing: bool) -> Vec<reports::Page> {
+        let mut options = self.app.db.report.clone();
+        options.by_section &= printing;
         let a = &self.app;
         reports::build(
             a.a(),
@@ -146,7 +152,7 @@ impl Native {
                 &a.report
             },
             if a.report == "teacher" { a.t } else { a.c },
-            &a.db.report,
+            &options,
         )
     }
     pub fn import(&mut self, s: &str) {
@@ -441,7 +447,23 @@ impl Native {
                     self.form.insert("touched_d0".into(), "1".into());
                 }
             }
-            "edit" => self.begin_edit(k),
+            "matrix-x" => self.x = k.parse::<f32>().unwrap_or(0.).clamp(0., self.width),
+            "edit" => {
+                self.begin_edit(k);
+                if self.inline_search() {
+                    self.y = 0.;
+                }
+            }
+            "reset-query" if matches!(k, "filter" | "q") => {
+                self.form.remove(k);
+                self.y = 0.;
+                self.begin_edit(k);
+            }
+            #[cfg(target_os = "android")]
+            "open" if k == "search" => {
+                self.event("open:search", "");
+                self.begin_edit("q");
+            }
             "set" => {
                 if self.app.page == "distribute" && self.app.modal.is_empty() {
                     match k {
@@ -550,6 +572,7 @@ impl Native {
                         self.refresh_targets();
                         self.app.swap_mode = false;
                     }
+                    "sections" => o.by_section = val == "1",
                     "paper" => o.paper = num(val).min(2),
                     "weeks" => o.weeks = num(val).clamp(1, 4),
                     "format" => o.format = num(val).min(3),
@@ -884,6 +907,41 @@ impl Native {
         old.wide = old.wide.max(wide);
         true
     }
+    // The teacher form used to allocate and composite the entire sheet on
+    // each move. Cache the fixed controls separately and scroll the rows
+    // directly into the window, like the other long lists.
+    fn teacher_phone(&mut self, b: &mut Board) -> (f32, f32) {
+        b.bg = b.surface;
+        b.radius = 12.;
+        let size = self.scroll_page(b);
+        let key = (b.w, b.h, b.scale, b.dark, false);
+        let top = (b.viewport_h * 0.10).round();
+        let rows = (((top + 62.) * b.scale).round() as u32).min(b.px.height());
+        let bytes = (rows * b.px.width()) as usize * 4;
+        if !self.bars[0].as_ref().is_some_and(|f| f.key == key) {
+            let Some(header) = Pixmap::new(b.px.width(), rows) else {
+                return size;
+            };
+            let screen = std::mem::replace(&mut b.px, header);
+            let hits = std::mem::take(&mut b.hits);
+            b.px.fill(col(b.bg));
+            self.chrome(b);
+            b.hits.clear();
+            b.alpha(R(0., 0., b.w, top + 62.), 0., SCRIM, 112);
+            b.hit(R(0., 0., b.w, top), "back");
+            self.dialog_content(b, 2);
+            self.bars[0] = Some(Bars {
+                key,
+                pixels: std::mem::replace(&mut b.px, screen),
+                hits: std::mem::replace(&mut b.hits, hits),
+            });
+        }
+        let frame = self.bars[0].as_ref().unwrap();
+        b.px.data_mut()[..bytes].copy_from_slice(frame.pixels.data());
+        b.hits.retain(|(r, _)| r.1 + r.3 > top + 62.);
+        b.hits.extend(frame.hits.iter().cloned());
+        size
+    }
     fn scroll_content(&self, b: &mut Board) -> (f32, f32) {
         if self.app.modal.is_empty() {
             self.page(b)
@@ -891,7 +949,7 @@ impl Native {
             self.dialog_content(b, 1)
         }
     }
-    fn scroll_page(&mut self, b: &mut Board) -> (f32, f32) {
+    pub(crate) fn scroll_page(&mut self, b: &mut Board) -> (f32, f32) {
         let key = (b.w, b.h, b.scale, self.x, b.dark);
         let (width, height) = (b.px.width(), b.px.height());
         let available = (5_500_000 / width.max(1)).saturating_sub(height);
@@ -1011,7 +1069,7 @@ impl Native {
         b.zoom = db.scale as f32 / 100. * if db.large { 1.12 } else { 1. };
         let cache_dialog = matches!(
             self.app.modal.split(':').next(),
-            Some("menu" | "changes" | "compare")
+            Some("menu" | "changes" | "compare" | "teacher")
         );
         if !self.app.modal.is_empty() && !cache_dialog {
             b.px.fill(col(b.bg));
@@ -1024,7 +1082,12 @@ impl Native {
             self.output(&mut b);
             size
         } else if self.app.modal.starts_with("teacher:") {
-            self.teacher_sheet(&mut b)
+            if w <= 560. {
+                self.teacher_phone(&mut b)
+            } else {
+                b.px.fill(col(b.bg));
+                self.teacher_sheet(&mut b)
+            }
         } else if cache_dialog {
             let size = self.scroll_page(&mut b);
             self.dialog_content(&mut b, 2);
@@ -1036,6 +1099,7 @@ impl Native {
             let top = self.fixed_swap_actions(&mut b);
             self.fixed_report_labels(&mut b, top);
             self.fixed_week_header(&mut b, top);
+            self.fixed_matrix_header(&mut b, top);
             self.draw_bars(&mut b);
             size
         };
@@ -1118,5 +1182,60 @@ pub(crate) fn item_title(a: &School, id: usize) -> String {
         16 => "توزيع جديد أو تحسين الجدول الحالي".into(),
         7 => "الأيام والحصص الممنوعة".into(),
         _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod interface_tests {
+    use super::*;
+    #[test]
+    fn teacher_scroll_keeps_fields_and_reuses_visible_strip() {
+        let mut u = Native::with_test_school();
+        let mut f = Fonts::default();
+        u.dispatch("nav:teachers");
+        u.dispatch("open:teacher:0");
+        u.dispatch("flip:expand2");
+        let before = u.form.clone();
+        let initial = u.render(&mut f, 390., 760., 1.);
+        let p = u.strip.as_ref().unwrap().pixels.data().as_ptr();
+        u.drag(0., -125.);
+        u.render(&mut f, 390., 760., 1.);
+        assert_eq!(u.y, 125.);
+        assert_eq!(p, u.strip.as_ref().unwrap().pixels.data().as_ptr());
+        for _ in 0..10 {
+            u.drag(0., -115.);
+            u.render(&mut f, 390., 760., 1.);
+        }
+        assert_eq!(u.y, u.height);
+        u.drag(0., 5000.);
+        let after = u.render(&mut f, 390., 760., 1.);
+        assert_eq!(u.form, before);
+        // Cropping the cached strip can round antialiased corners differently
+        // by up to two levels in a single 8-bit channel.
+        assert!(initial
+            .data()
+            .iter()
+            .zip(after.data())
+            .all(|(&a, &b)| a.abs_diff(b) <= 2));
+    }
+    #[test]
+    fn search_filters_immediately_without_saving_or_closing_the_editor() {
+        let mut u = Native::with_test_school();
+        let mut f = Fonts::default();
+        u.dispatch("nav:teachers");
+        u.dispatch("edit:filter");
+        assert!(u.live_query("سارة"));
+        u.render(&mut f, 390., 844., 1.);
+        assert!(u.hits.iter().any(|(_, c)| c == "open:teacher:0"));
+        assert!(!u.hits.iter().any(|(_, c)| c == "open:teacher:1"));
+        assert!(u.live_query("علي"));
+        u.render(&mut f, 390., 844., 1.);
+        assert!(!u.hits.iter().any(|(_, c)| c == "open:teacher:0"));
+        assert!(u.hits.iter().any(|(_, c)| c == "open:teacher:1"));
+        assert!(u.inline_search() && u.app.modal.is_empty());
+        u.finish_edit(None);
+        assert_eq!(field(&u.form, "filter"), "علي");
+        u.dispatch("reset-query:filter");
+        assert_eq!(field(&u.form, "filter"), "");
     }
 }

@@ -9,9 +9,9 @@ use std::{
 };
 use tiny_skia::*;
 // Document palette remains independent of the screen theme.
-pub const BRAND: u32 = 0x143940;
+pub const BRAND: u32 = 0x000000;
 pub const PEACH: u32 = 0xffb078;
-pub const SCRIM: u32 = 0x09282e;
+pub const SCRIM: u32 = 0x101013;
 pub const INK: u32 = 0x1b2142;
 pub const MUTED: u32 = 0x68718c;
 pub const MAIN: u32 = 0x5146d9;
@@ -471,7 +471,19 @@ impl<'a> Board<'a> {
         p.set_color_rgba8((c >> 16) as u8, (c >> 8) as u8, c as u8, opacity);
         if d <= 0. {
             let s = self.scale;
-            if let Some(rect) = Rect::from_xywh(r.0 * s, r.1 * s, r.2 * s, r.3 * s) {
+            // A subpixel rule spanning a pixel boundary can have no interior
+            // pixels for tiny-skia's AA rectangle scan. Align only that axis.
+            let axis = |origin: f32, extent: f32| {
+                let (p, n) = (origin * s, extent * s);
+                if n > 0. && n < 2. {
+                    (p.round(), n.round().max(1.))
+                } else {
+                    (p, n)
+                }
+            };
+            let (x, w) = axis(r.0, r.2);
+            let (y, h) = axis(r.1, r.3);
+            if let Some(rect) = Rect::from_xywh(x, y, w, h) {
                 // Axis-aligned rules need antialiasing only at a subpixel edge.
                 p.anti_alias = [rect.left(), rect.top(), rect.right(), rect.bottom()]
                     .iter()
