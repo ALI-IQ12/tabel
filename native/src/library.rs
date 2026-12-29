@@ -243,8 +243,8 @@ impl DaysLayout {
                 continue;
             }
             let r = R(x, y, self.cw, 39.).pad(2.);
-            b.fill(r, 10., mix(b.surface, b.accent, 14));
-            b.mid(r.pad(2.), &cell.text, 12., b.accent, true);
+            b.fill(r, 10., mix(b.surface, b.accent, 11));
+            b.mid(r.pad(2.), &cell.text, 13., b.accent, true);
         }
         b.fill(R(0., y, 14., 39.), 0., b.bg);
         b.fill(R(self.edge, y, 66., 39.), 0., b.bg);
@@ -628,7 +628,7 @@ impl Native {
                 print_button(b, r);
                 let back = R(r.0 - 6. - width * 0.45, u, width * 0.45, 42.);
                 b.fill(back, 13., b.muted);
-                b.fill(back.pad(0.8), 12., if b.dark { b.bg } else { 0xf9fafc });
+                b.fill(back.pad(0.8), 12., b.bg);
                 b.icon(R(back.0 + back.2 - 28., u, 23., 42.), 0xe11e, 15., b.accent);
                 b.mid(
                     R(back.0 + 5., u, back.2 - 34., 42.),
@@ -818,12 +818,22 @@ impl Native {
                     continue;
                 }
                 let r = R(x, y, cw, h).pad(2.);
+                if !class
+                    && cell.lesson.is_none()
+                    && !a
+                        .classes
+                        .iter()
+                        .enumerate()
+                        .any(|(index, _)| i <= a.period_limit(index, a.days[j - 1]))
+                {
+                    continue;
+                }
                 if class && i > a.period_limit(self.app.c, a.days[j - 1]) {
                     continue;
                 }
                 if let Some(l) = cell.lesson {
                     let (fg, bg) = self.card_colors(b, l, p.kind == "teacher");
-                    b.fill(r, 10., mix(bg, fg, 15));
+                    b.fill(r, 10., mix(bg, fg, 11));
                     b.fill(r.pad(0.8), 9., bg);
                     let (title, detail) = cell.text.split_once('\n').unwrap_or((&cell.text, ""));
                     let short;
@@ -844,13 +854,7 @@ impl Native {
                         r.3 * 0.33
                     };
                     let sy = r.1 + (r.3 - th - r.3 * 0.28) / 2.;
-                    b.mid(
-                        R(r.0 + 2., sy, r.2 - 4., th),
-                        &title,
-                        if class { 12.5 } else { 15. },
-                        fg,
-                        true,
-                    );
+                    b.mid(R(r.0 + 2., sy, r.2 - 4., th), &title, 14., fg, true);
                     b.mid(
                         R(r.0 + 4., sy + th + 1., r.2 - 8., r.3 * 0.28),
                         detail,
@@ -863,8 +867,8 @@ impl Native {
                     }
                     self.swap_hit(b, r, &format!("cell:{}:{}", l.c, l.k));
                 } else {
-                    b.fill(r, 10., mix(b.surface, b.edge, 29));
-                    b.mid(r, "—", 13., b.muted, false);
+                    b.fill(r, 10., mix(b.surface, b.edge, 24));
+                    b.mid(r, "—", 12., b.muted, false);
                     if let Some((c, _)) = self.app.swap {
                         if !class || c == self.app.c {
                             self.empty_target(b, r, c, a.days[j - 1] * 16 + i - 1);
@@ -877,7 +881,8 @@ impl Native {
                 b.hit(mask, "");
             }
             let r = R(edge, y, gutter, h).pad(2.);
-            b.fill(r, 10., b.surface);
+            b.fill(r, 10., b.edge);
+            b.fill(r.pad(0.8), 9., b.surface);
             {
                 let (start, end) = a.time(i - 1);
                 let time = |t: usize| ar(format!("{:02}:{:02}", t / 60, t % 60));
@@ -963,6 +968,9 @@ impl Native {
         } else {
             let layout = LoadLayout::new(b, p);
             b.hit(R(14., top, b.w - 28., layout.rh), "");
+            // Fractional column widths leave antialiased seams. Paint an
+            // opaque underlay so scrolled text cannot bleed through.
+            b.fill(R(14., top, b.w - 28., layout.rh), 0., b.surface);
             layout.row(b, p, 0, top, self.x);
             b.fill(R(14., top + layout.rh, b.w - 28., 1.5), 0., b.edge);
         }
@@ -1337,7 +1345,7 @@ impl Native {
     }
     pub(crate) fn output(&self, b: &mut Board) {
         b.hits.clear();
-        b.alpha(R(0., 0., b.w, b.h), 0., 0x10173b, 94);
+        b.alpha(R(0., 0., b.w, b.h), 0., SCRIM, 115);
         b.hit(R(0., 0., b.w, b.h), "close");
         let o = &self.app.db.report;
         let data = matches!(
@@ -1360,8 +1368,7 @@ impl Native {
             true,
         );
         let close = rect(12., 10., 44., 41.);
-        b.icon(close, 0xe1b1, 17., b.accent);
-        b.hit(close, "close");
+        b.sheet_close(close, "close");
         b.fill(rect(0., 62., w, 1.), 0., b.edge);
         b.rt(rect(18., 75., w - 36., 32.), "حجم الورق", 14., b.ink, false);
         tabs(
@@ -1455,41 +1462,19 @@ fn print_button(b: &mut Board, r: R) {
     b.hit(r, "open:output")
 }
 fn tabs(b: &mut Board, r: R, labels: &[&str], sel: usize, id: &str) {
-    b.fill(r, 15., if b.dark { b.bg } else { 0xf9fafc });
+    b.fill(r, 15., b.bg);
     let w = (r.2 - 8.) / labels.len() as f32;
     for (j, t) in labels.iter().enumerate() {
         let rect = R(r.0 + r.2 - 4. - (j + 1) as f32 * w, r.1 + 4., w, r.3 - 8.);
         if j == sel {
-            b.fill(
-                rect,
-                12.,
-                if matches!(id, "trial" | "model") {
-                    b.main
-                } else {
-                    b.surface
-                },
-            )
+            b.selected(rect);
         }
         b.text(
             rect.pad(3.),
             t,
-            if matches!(id, "model" | "trial") {
-                11.8
-            } else {
-                12.
-            },
-            if j == sel && matches!(id, "trial" | "model") {
-                WHITE
-            } else if j == sel {
-                b.accent
-            } else {
-                b.muted
-            },
-            if matches!(id, "model" | "trial") {
-                2
-            } else {
-                0
-            },
+            12.5,
+            if j == sel { WHITE } else { b.muted },
+            if j == sel { 2 } else { 0 },
             0,
         );
         b.hit(

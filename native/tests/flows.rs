@@ -423,7 +423,13 @@ fn daily_view_weekend_and_class_link_do_not_edit_schedule() {
     ui.dispatch("weekday:0");
     let school_day = ui.render(&mut fonts, 390., 882., 1.);
     assert!(weekend.data() != school_day.data());
+    // The date now has a full row above the clickable class headings.
     ui.tap(212., 328.);
+    let calendar = ui.render(&mut fonts, 390., 882., 1.);
+    assert!(calendar.data() != school_day.data());
+    ui.dispatch("close");
+    assert!(ui.render(&mut fonts, 390., 882., 1.).data() == school_day.data());
+    ui.tap(212., 366.);
     let class = ui.render(&mut fonts, 390., 882., 1.);
     ui.dispatch("find:week:2");
     assert!(class.data() == ui.render(&mut fonts, 390., 882., 1.).data());

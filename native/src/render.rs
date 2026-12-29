@@ -8,6 +8,10 @@ use std::{
     sync::Arc,
 };
 use tiny_skia::*;
+// Document palette remains independent of the screen theme.
+pub const BRAND: u32 = 0x143940;
+pub const PEACH: u32 = 0xffb078;
+pub const SCRIM: u32 = 0x09282e;
 pub const INK: u32 = 0x1b2142;
 pub const MUTED: u32 = 0x68718c;
 pub const MAIN: u32 = 0x5146d9;
@@ -282,6 +286,7 @@ impl Fonts {
 pub(crate) struct Anchors {
     pub swap: Option<f32>,
     pub labels: Option<f32>,
+    pub matrix: Option<f32>,
     pub week: Option<(f32, f32, f32)>,
 }
 impl Anchors {
@@ -289,6 +294,7 @@ impl Anchors {
         Self {
             swap: self.swap.map(|v| v + dy),
             labels: self.labels.map(|v| v + dy),
+            matrix: self.matrix.map(|v| v + dy),
             week: self.week.map(|(y, h, cw)| (y + dy, h, cw)),
         }
     }
@@ -355,7 +361,16 @@ impl<'a> Board<'a> {
         board
     }
     pub(crate) fn tone(&self, i: usize) -> (u32, u32) {
-        let (ink, bg) = TONES[i % TONES.len()];
+        let (ink, bg) = [
+            (0x126751, 0xe1f3ed),
+            (0x146c78, 0xe2f2f5),
+            (0x345d91, 0xe8effb),
+            (0x995329, 0xffebdc),
+            (0x764e89, 0xf1e9f7),
+            (0x536745, 0xedf1e9),
+            (0x943754, 0xfbe8ef),
+            (0x35736f, 0xe6f3f2),
+        ][i % 8];
         if self.dark {
             (
                 crate::pages::mix(ink, WHITE, 61),
@@ -496,7 +511,7 @@ impl<'a> Board<'a> {
     }
     pub fn card(&mut self, r: R) {
         if !self.dark {
-            self.alpha(R(r.0, r.1 + 4., r.2, r.3), self.radius, INK, 7);
+            self.alpha(R(r.0, r.1 + 4., r.2, r.3), self.radius, SCRIM, 5);
         }
         self.fill(r, self.radius, self.edge);
         self.fill(r.pad(0.8), self.radius - 0.8, self.surface)
@@ -658,18 +673,62 @@ impl<'a> Board<'a> {
             self.text(r, &v.to_string(), sz, c, 3, 0)
         }
     }
-    pub fn btn(&mut self, r: R, t: &str, act: impl Into<String>, active: bool) {
-        self.fill(r, 13., if active { self.main } else { self.edge });
-        if !active {
-            self.fill(r.pad(1.), 12., self.surface)
+    pub(crate) fn chrome_color(&self) -> u32 {
+        if self.dark {
+            crate::pages::mix(self.main, 0, 39)
+        } else {
+            self.main
         }
-        self.mid(
-            r.pad(4.),
-            t,
-            ACTION,
-            if active { WHITE } else { self.accent },
-            true,
-        );
+    }
+    pub(crate) fn selected(&mut self, r: R) {
+        self.fill(r, 12., if self.dark { self.accent } else { PEACH });
+        self.fill(r.pad(1.), 11., self.main);
+    }
+    pub(crate) fn sheet_close(&mut self, r: R, act: &str) {
+        self.fill(r.pad(4.), 11., self.bg);
+        self.icon(r, 0xe1b1, 18., self.accent);
+        self.hit(r, act);
+    }
+    pub fn btn(&mut self, r: R, t: &str, act: impl Into<String>, active: bool) {
+        let act = act.into();
+        let danger =
+            (t.starts_with("حذف") || t.starts_with("تأكيد الحذف")) && !act.starts_with("value:");
+        let primary = active
+            && !danger
+            && matches!(
+                t.trim_start_matches("+ "),
+                "تجربة التوزيع"
+                    | "إضافة صف"
+                    | "إضافة معلّم"
+                    | "إضافة مادة"
+                    | "توزيع الحصص"
+                    | "بدء التوزيع"
+                    | "ابدأ التوزيع"
+                    | "بدء البحث"
+                    | "ابدأ البحث"
+                    | "بدء التحسين"
+                    | "ابدأ التحسين"
+            );
+        let (fg, bg) = if danger {
+            if self.dark {
+                (0xffa5af, 0x40252c)
+            } else {
+                (0xa42c41, 0xffedf0)
+            }
+        } else if primary {
+            (BRAND, PEACH)
+        } else if active {
+            (WHITE, self.main)
+        } else {
+            (self.accent, self.surface)
+        };
+        if active || danger {
+            self.fill(r, 13., bg);
+        } else {
+            self.fill(r, 13., self.edge);
+            self.fill(r.pad(1.), 12., bg);
+        }
+        self.mid(r.pad(5.), t, ACTION, fg, true);
         self.hit(r, act)
     }
     pub fn row(
@@ -682,6 +741,17 @@ impl<'a> Board<'a> {
         act: impl Into<String>,
     ) {
         self.card(r);
+        self.link_content(r, icon, tone, t, sub, act);
+    }
+    pub(crate) fn link_content(
+        &mut self,
+        r: R,
+        icon: u32,
+        tone: usize,
+        t: &str,
+        sub: &str,
+        act: impl Into<String>,
+    ) {
         let (fg, bg) = self.tone(tone);
         let box1 = R(r.0 + r.2 - 57., r.1 + (r.3 - 44.) / 2., 44., 44.);
         self.fill(box1, 13., bg);

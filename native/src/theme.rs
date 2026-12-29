@@ -1,7 +1,7 @@
 use crate::{pages::*, render::*, *};
 // Primary ink, accent, page and surface for each built-in light theme.
 pub const PALETTE: [(&str, u32, u32, u32, u32); 25] = [
-    ("نيلي", MAIN, MAIN, PAPER, WHITE),
+    ("بترولي", BRAND, PEACH, 0xf1f6f5, WHITE),
     ("زمردي", 0x07594b, 0xa7efc6, 0xe9f5ef, WHITE),
     ("أزرق ملكي", 0x193c83, 0xb7d7ff, 0xeef3fd, WHITE),
     ("بنفسجي", 0x4e367f, 0xe1ccff, 0xf5f0fc, WHITE),
@@ -77,7 +77,7 @@ fn switch(b: &mut Board, y: f32, t: &str, cmd: &str, on: bool) {
     let track = R(32., y + 12., 52., 32.);
     b.fill(track, 16., if on { b.main } else { b.muted });
     if !on {
-        b.fill(track.pad(2.), 15., if b.dark { b.bg } else { 0xefedfc })
+        b.fill(track.pad(2.), 15., if b.dark { b.bg } else { b.bg })
     }
     b.fill(
         if on {
@@ -99,21 +99,20 @@ pub fn settings(b: &mut Board, y: &mut f32, app: &App) {
     heading(b, top, 0xe1dc, "الألوان والمظهر");
     let r = R(30., top + 53., w - 60., 52.);
     b.fill(r, 15., b.edge);
-    b.fill(r.pad(1.), 14., if b.dark { b.bg } else { 0xf9fafc });
+    b.fill(r.pad(1.), 14., b.surface);
     let cw = (r.2 - 8.) / 3.;
     let mode = if app.db.auto { 2 } else { app.db.dark as usize };
     for (i, label) in ["نهاري", "ليلي أموليد", "حسب الجهاز"].iter().enumerate()
     {
         let r = R(34. + (2 - i) as f32 * cw, top + 57., cw, 44.);
         if i == mode {
-            b.fill(r, 12., b.edge);
-            b.fill(r.pad(1.), 11., b.surface)
+            b.selected(r)
         }
         b.text(
             r.pad(4.),
             label,
             13.,
-            if i == mode { b.accent } else { b.muted },
+            if i == mode { WHITE } else { b.muted },
             2,
             0,
         );
@@ -181,7 +180,7 @@ pub fn settings(b: &mut Board, y: &mut f32, app: &App) {
     b.hit(reset, "reset-size");
     let r = R(54., top + 229., w - 108., 5.);
     let unit = r.2 / 11.;
-    b.fill(r, 3., if b.dark { b.edge } else { 0xefedfc });
+    b.fill(r, 3., if b.dark { b.edge } else { b.bg });
     let active = (app.db.scale.saturating_sub(85) as f32 / 5.).min(11.);
     let px = r.0 + r.2 - active * unit;
     b.fill(R(px, r.1 - 1., active * unit, 6.), 3., b.main);
@@ -205,7 +204,11 @@ pub fn settings(b: &mut Board, y: &mut f32, app: &App) {
     {
         let r = R(w - 24. - (i + 1) as f32 * dx + 2., top + 298., dx - 4., 46.);
         let active = i == app.db.font_weight;
-        b.fill(r, 12., if active { b.accent } else { b.bg });
+        if active {
+            b.selected(r)
+        } else {
+            b.fill(r, 12., b.bg)
+        }
         b.weight = i;
         b.mid(
             R(r.0 + 4., r.1, r.2 - 8., r.3),
@@ -236,10 +239,10 @@ pub fn settings(b: &mut Board, y: &mut f32, app: &App) {
     button(b, y, "بدء مدرسة جديدة", "open:confirm:fresh", false);
 }
 
-pub const SWATCHES: [u32; 42] = [
+pub const SWATCHES: [u32; 45] = [
     0x000000, 0x121321, 0x1b2142, 0x303039, 0x68718c, 0xb5b6c5, 0xffffff, 0x30256a, 0x3629a0,
     0x5146d9, 0x786ae4, 0xbcb9ff, 0xefedff, 0xf5f6fb, 0x123356, 0x2453ac, 0x3676dd, 0x359ed5,
     0x96dcff, 0xdceefa, 0xf2faff, 0x0b4039, 0x096956, 0x108876, 0x21b497, 0x9ae7cf, 0xd6f5e7,
     0xf3fff8, 0x662b0e, 0xa14817, 0xd36629, 0xe59939, 0xf9c673, 0xffe3b6, 0xfff5e7, 0x5e1939,
-    0x9f2853, 0xc93965, 0xe76992, 0xf2aac8, 0xffe1ed, 0xfff6fa,
+    0x9f2853, 0xc93965, 0xe76992, 0xf2aac8, 0xffe1ed, 0xfff6fa, BRAND, PEACH, 0x087766,
 ];

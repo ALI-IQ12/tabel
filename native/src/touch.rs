@@ -12,15 +12,11 @@ impl Native {
         if s.tint.is_some() {
             return lesson_colors(s, b.surface, b.dark);
         }
-        let accents = [
-            0x6140bb, 0x0b756d, 0x2856a6, 0x994628, 0x993d6a, 0x376836, 0x0a667e, 0x705429,
-            0x4c5389,
-        ];
-        let ink = accents[(if teacher { l.c } else { l.s }) % accents.len()];
+        let (ink, paper) = reports::lesson_palette(l.s, &s.name, teacher.then_some(l.c));
         if b.dark {
-            (mix(ink, WHITE, 73), mix(0, ink, 39))
+            (mix(ink, WHITE, 69), mix(b.surface, ink, 32))
         } else {
-            (mix(ink, 0, 16), mix(WHITE, ink, 13))
+            (ink, paper)
         }
     }
     pub(crate) fn empty_target(&self, b: &mut Board, r: R, c: usize, k: usize) {
@@ -47,7 +43,11 @@ impl Native {
                 if c == class && (k == pos || self.targets.contains(&pos) || lift) {
                     let source = k == pos;
                     let color = if source {
-                        0x50545c
+                        if b.dark {
+                            WHITE
+                        } else {
+                            BRAND
+                        }
                     } else if lift {
                         LIFT
                     } else {

@@ -219,14 +219,13 @@ impl Native {
         let r =
             |u: f32, v: f32, width: f32, height: f32| R(x + u, y + v * unit, width, height * unit);
         b.hits.clear();
-        b.alpha(R(0., 0., b.w, b.h), 0., 0x10173b, 118);
+        b.alpha(R(0., 0., b.w, b.h), 0., SCRIM, 120);
         b.hit(R(0., 0., b.w, b.h), "quick-close");
         let panel = r(0., 0., w, h + 30.);
         b.fill(panel, 24., b.surface);
         b.hit(panel, "");
         let close = r(10., 10., 44., 44.);
-        b.icon(close, 0xe1b1, 18., b.accent);
-        b.hit(close, "quick-close");
+        b.sheet_close(close, "quick-close");
         let title = match menu {
             Quick::Options(_) => "خيارات الحصة",
             Quick::Destination(..) => "منع المادة في الوجهة",

@@ -182,12 +182,15 @@ public final class MainActivity extends NativeActivity implements Runnable,
         GradientDrawable panel = new GradientDrawable();
         panel.setColor(night ? 0xff000000 : 0xffffffff);
         panel.setCornerRadius(22 * dp);
-        panel.setStroke(Math.max(1, Math.round(dp)), night ? 0xff303039 : 0xffe9eaf3);
+        panel.setStroke(Math.max(1, Math.round(dp)), night ? 0xff29363a : 0xffdde7e5);
         dialog.getWindow().setBackgroundDrawable(panel);
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         dialog.show();
-        int accent = night ? 0xffbcb9ff : 0xff5146d9;
+        int accent = night ? 0xff80dfc6 : 0xff087766;
+        editor.setBackgroundTintList(android.content.res.ColorStateList.valueOf(accent));
+        editor.setTextColor(night ? 0xfff1f6f6 : 0xff172f33);
+        heading.setTextColor(night ? 0xfff1f6f6 : 0xff172f33);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(accent);
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(accent);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTypeface(alex);

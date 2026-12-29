@@ -116,6 +116,7 @@ pub(crate) struct Touch {
     last: (f32, f32),
     direction: Direction,
     stopped_glide: bool,
+    cross_axis: f32,
 }
 #[cfg(any(target_os = "android", test))]
 impl Touch {
@@ -125,6 +126,7 @@ impl Touch {
             last: (x, y),
             direction: Direction::Pending,
             stopped_glide,
+            cross_axis: 0.,
         }
     }
     fn crossed(&self, x: f32, y: f32) -> bool {
@@ -145,6 +147,29 @@ impl Touch {
             } else {
                 Direction::Free
             };
+        }
+        // A finger may enter the table horizontally and then scroll down
+        // without lifting. Ignore jitter, but release the axis lock on a
+        // deliberate change of direction. Never re-arm tap or long press.
+        let (across, along) = match self.direction {
+            Direction::Horizontal => (dy, dx),
+            Direction::Vertical => (dx, dy),
+            _ => (0., 0.),
+        };
+        if !both_axes {
+            self.direction = Direction::Free;
+        } else if across.abs() > along.abs() * 1.3 {
+            self.cross_axis += across;
+            if self.cross_axis.abs() >= 9. {
+                self.direction = match self.direction {
+                    Direction::Horizontal => Direction::Vertical,
+                    Direction::Vertical => Direction::Horizontal,
+                    other => other,
+                };
+                self.cross_axis = 0.;
+            }
+        } else {
+            self.cross_axis = 0.;
         }
         self.last = (x, y);
         Some(match self.direction {
@@ -292,10 +317,82 @@ mod gesture_tests {
         assert_eq!(t.advance(65., 65., true), Some((15., 15.)));
     }
     #[test]
+    fn wide_report_can_change_scroll_axis_in_a_single_swipe() {
+        let mut t = Touch::down(50., 210., false);
+        assert_eq!(t.advance(65., 211., true), Some((15., 0.)));
+        assert_eq!(t.advance(66., 205., true), Some((1., 0.)));
+        assert_eq!(t.advance(66., 198., true), Some((0., -7.)));
+        assert_eq!(t.advance(68., 166., true), Some((0., -32.)));
+        assert_eq!(t.advance(69., 205., true), Some((0., 39.)));
+        assert_eq!(t.advance(50., 206., true), Some((-19., 0.)));
+        assert!(t.tap_origin(50., 210.).is_none());
+    }
+    #[test]
     fn skipped_motion_and_stopping_a_fling_are_not_lesson_taps() {
         let tap = Touch::down(100., 150., false);
         assert_eq!(tap.tap_origin(101., 152.), Some((100., 150.)));
         assert_eq!(tap.tap_origin(100., 183.), None);
         assert_eq!(Touch::down(100., 150., true).tap_origin(100., 150.), None);
+    }
+}
+
+#[cfg(test)]
+mod school_scroll_tests {
+    use super::Touch;
+    use crate::{render::Fonts, Native};
+    #[test]
+    fn swiping_a_cell_reaches_both_ends_and_never_selects_a_lesson() {
+        let mut f = Fonts::default();
+        for route in [
+            "nav:home",
+            "nav:matrix",
+            "nav:limits",
+            "nav:week",
+            "openfull",
+            "rep:teacher",
+            "rep:class",
+            "rep:needs",
+            "rep:work",
+            "rep:matrix",
+            "rep:allocations",
+        ] {
+            let mut ui = Native::with_test_school();
+            ui.dispatch("weekday:0");
+            ui.dispatch(route);
+            let original = ui.snapshot();
+            let draw = |ui: &mut Native, f: &mut Fonts| ui.render(f, 390., 844., 1.);
+            let first = draw(&mut ui, &mut f);
+            assert!(ui.height > 20., "no vertical travel for {route}");
+            let mut t = Touch::down(90., 480., false);
+            for (x, y) in [(112., 479.), (114., 455.), (115., 357.), (115., 156.)] {
+                if let Some((dx, dy)) = t.advance(x, y, ui.width > 0.5 && ui.height > 0.5) {
+                    ui.drag(dx, dy);
+                    draw(&mut ui, &mut f);
+                }
+            }
+            assert!(ui.y > 20., "{route}");
+            assert!(t.tap_origin(90., 480.).is_none());
+            assert!(ui.app.swap.is_none());
+            ui.drag(10000., -10000.);
+            draw(&mut ui, &mut f);
+            assert!((ui.y - ui.height).abs() < 1., "bottom {route}");
+            ui.drag(-10000., 10000.);
+            let reset = draw(&mut ui, &mut f);
+            assert_eq!((ui.x, ui.y), (0., 0.), "top {route}");
+            assert_eq!(original, ui.snapshot(), "changed school {route}");
+            assert!(first.data() == reset.data(), "stale pixels {route}");
+        }
+    }
+    #[test]
+    fn calendar_arrows_cross_week_boundaries_without_modifying_the_school() {
+        let mut ui = Native::with_test_school();
+        ui.dispatch("weekday:0");
+        let before = ui.home_date.stamp();
+        let data = ui.snapshot();
+        ui.dispatch("shift-day:prev");
+        assert_eq!(ui.home_date.day(), 6);
+        ui.dispatch("shift-day:next");
+        assert_eq!(before, ui.home_date.stamp());
+        assert_eq!(data, ui.snapshot());
     }
 }

@@ -782,15 +782,28 @@ fn android_main(app: AndroidApp) {
                                         touch = None;
                                         repeated = false;
                                     }
-                                    if let Some(gesture) = touch.take() {
+                                    if let Some(mut gesture) = touch.take() {
                                         if let Some(start) = gesture.tap_origin(x, y) {
                                             ui.release_tap(start, (x, y));
                                             draw = true;
-                                        } else if !ui.app.db.still
-                                            && ev.event_time() - last_motion < 85_000_000
-                                            && speed.0.abs().max(speed.1.abs()) > 170.
-                                        {
-                                            glide = Some(Instant::now());
+                                        } else {
+                                            // On a busy frame Android can coalesce Move events.
+                                            // Consume the final displacement even on a short flick.
+                                            if let Some((dx, dy)) = gesture.advance(
+                                                x,
+                                                y,
+                                                ui.width > 0.5 && ui.height > 0.5,
+                                            ) {
+                                                let before = (ui.x, ui.y);
+                                                ui.drag(dx, dy);
+                                                draw |= before != (ui.x, ui.y);
+                                            }
+                                            if !ui.app.db.still
+                                                && ev.event_time() - last_motion < 85_000_000
+                                                && speed.0.abs().max(speed.1.abs()) > 170.
+                                            {
+                                                glide = Some(Instant::now());
+                                            }
                                         }
                                     }
                                 }

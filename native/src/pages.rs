@@ -99,7 +99,7 @@ fn stage_tabs(b: &mut Board, y: &mut f32, db: &Store) {
         );
         let on = stage == selected;
         if on {
-            b.fill(r, 13., b.main);
+            b.selected(r);
         } else if i > 0 && stages::STAGES[i - 1] != selected {
             b.fill(R(r.0 + step, *y + 18., 1., 20.), 0., b.edge);
         }
@@ -114,24 +114,50 @@ fn stage_tabs(b: &mut Board, y: &mut f32, db: &Store) {
     }
     *y += 68.;
 }
-fn stage_classes(b: &mut Board, y: &mut f32, db: &Store) {
-    let total = db.grade_rows().len();
-    let sub = match total {
-        0 => "لم تُضَف صفوف بعد".into(),
-        1 => "صف دراسي واحد".into(),
-        2 => "صفّان دراسيان".into(),
-        3..=10 => ar(format!("{total} صفوف دراسية")),
-        _ => ar(format!("{total} صفًا دراسيًا")),
-    };
-    b.row(
-        R(14., *y, b.w - 28., 79.),
-        GLYPHS[4],
-        3,
-        NAV[4].1,
-        &sub,
-        "nav:classes",
-    );
-    *y += 89.;
+fn section_links(b: &mut Board, y: &mut f32, ids: &[usize], db: &Store) {
+    // Keep long lists legible with one surface per section and one
+    // uninterrupted touch target for each row.
+    let row_h = (69. * b.zoom).clamp(65., 87.);
+    let height = row_h * ids.len() as f32 + 8.;
+    b.card(R(14., *y, b.w - 28., height));
+    *y += 4.;
+    for (k, &id) in ids.iter().enumerate() {
+        let rect = R(19., *y, b.w - 38., row_h);
+        if k > 0 {
+            b.fill(R(29., *y, b.w - 58., 1.), 0., b.edge);
+        }
+        if b.visible(rect) {
+            let (title, subtitle, tone) = match id {
+                4 => {
+                    let count = db.grade_rows().len();
+                    let sub = match count {
+                        0 => "لم تُضَف صفوف بعد".into(),
+                        1 => "صف دراسي واحد".into(),
+                        2 => "صفّان دراسيان".into(),
+                        3..=10 => ar(format!("{count} صفوف دراسية")),
+                        _ => ar(format!("{count} صفًا دراسيًا")),
+                    };
+                    (NAV[4].1, sub, 3)
+                }
+                15 => ("المدرسة وأوقات الدوام", item_title(&db.school, id), 0),
+                3 => (NAV[id].1, item_title(&db.school, id), 2),
+                5 => ("المواد والقيود", item_title(&db.school, id), 4),
+                8 => ("متطلبات الحصص", item_title(&db.school, id), 1),
+                18 => ("الحصص اليومية", item_title(&db.school, id), 5),
+                _ => (NAV[id].1, item_title(&db.school, id), id % 7),
+            };
+            b.link_content(
+                rect,
+                GLYPHS[id],
+                tone,
+                title,
+                &subtitle,
+                format!("nav:{}", NAV[id].0),
+            );
+        }
+        *y += row_h;
+    }
+    *y += 12.;
 }
 pub(crate) fn history_buttons(b: &mut Board, y: &mut f32, app: &App) {
     if app.history.is_empty() && app.redo.is_empty() {
@@ -285,7 +311,7 @@ impl Native {
         b.hits.clear();
         let screen = R(0., 0., b.w, b.h);
         b.hit(screen, "dismissdrop");
-        b.alpha(screen, 0., INK, 33);
+        b.alpha(screen, 0., SCRIM, 76);
         b.card(menu);
         if pages > 1 {
             let y = top + h - 50.;
@@ -308,11 +334,10 @@ impl Native {
             let selected = id == current;
             let fg = if selected { b.accent } else { b.ink };
             if selected {
-                b.alpha(row, 12., b.main, 25);
+                b.fill(row, 12., mix(b.surface, b.accent, 12));
                 let dot = R(row.0 + 12., row.1 + 16., 16., 16.);
                 b.fill(dot, 8., fg);
-                b.fill(dot.pad(2.), 6., b.surface);
-                b.fill(dot.pad(4.), 4., fg);
+                b.icon(dot, 0xe070, 12., if b.dark { BRAND } else { WHITE });
             }
             b.rt(
                 R(row.0 + 37., row.1, row.2 - 49., 48.),
@@ -337,14 +362,13 @@ fn segments(b: &mut Board, r: R, items: &[&str], selected: usize, command: &str)
             r.3 - 8.,
         );
         if selected == i {
-            b.fill(slot, 11., b.edge);
-            b.fill(slot.pad(1.), 10., b.surface);
+            b.selected(slot);
         }
         b.mid(
             slot.pad(3.),
             label,
             12.5,
-            if selected == i { b.accent } else { b.muted },
+            if selected == i { WHITE } else { b.muted },
             selected == i,
         );
         b.hit(R(slot.0, r.1, step, r.3), format!("{command}:{i}"));
@@ -430,144 +454,178 @@ pub(crate) fn choices(
     )
 }
 impl Native {
-    pub(crate) fn chrome(&self, b: &mut Board) {
-        let pg = &self.app.page;
-        let w = b.w;
-        let h = b.h;
-        let home = pg == "home";
-        let core = matches!(
-            pg.as_str(),
-            "home" | "setup" | "week" | "settings" | "reports"
-        );
-        let core = core && !(pg == "reports" && self.app.report != "library");
-        let top = if home { 234. - self.y.min(172.) } else { 62. };
-        b.hit(R(0., 0., w, top), "");
-        b.gradient(
-            R(0., -30., w, top + 30.),
-            28.,
-            if b.dark {
-                mix(b.main, b.bg, 39)
-            } else if b.main == MAIN {
-                0x7986f5
-            } else {
-                b.main
-            },
-            if b.dark {
-                mix(b.main, b.bg, 64)
-            } else if b.main == MAIN {
-                0x483acb
-            } else {
-                b.main
-            },
-        );
-        if home && top > 75. {
-            b.img(R(0., top - 142., w * 0.43, 69.), true);
-            b.rt(
-                R(w * 0.4, top - 156., w * 0.55 - 18., 30.),
-                &ar(format!("العام الدراسي {}", self.app.a().year)),
-                12.,
-                WHITE,
-                false,
-            );
-            b.icon(
-                R(w * 0.95 - 16., top - 156., 16., 30.),
-                GLYPHS[2],
-                14.,
-                WHITE,
-            );
-            b.rt(
-                R(w * 0.4, top - 130., w * 0.55, 35.),
-                &self.app.a().name,
-                17.5,
-                WHITE,
-                true,
-            );
-            b.alpha(R(16., top - 74., w - 32., 1.), 0., WHITE, 50);
-            if self.app.db.no_stats {
-                b.mid(
-                    R(18., top - 66., w - 36., 55.),
-                    "إعداد الجدول",
-                    16.,
-                    WHITE,
-                    true,
-                );
-                b.hit(R(18., top - 66., w - 36., 55.), "nav:setup")
-            }
-            if !self.app.db.no_stats {
-                let cw = (w - 30.) / 3.;
-                let a = self.app.a();
-                for (i, (n, t, nav)) in [
-                    (a.grade_groups().len(), "صفوف دراسية", "classes"),
-                    (a.teachers.len(), "معلّماً", "teachers"),
-                    (a.lessons.len(), "حصة موزعة", "week"),
-                ]
-                .iter()
-                .enumerate()
-                {
-                    let x = w - 15. - (i + 1) as f32 * cw;
-                    b.mid(R(x, top - 66., cw, 32.), &ar(n), 21., WHITE, true);
-                    b.mid(R(x, top - 39., cw, 25.), t, 12., WHITE, false);
-                    if i > 0 {
-                        b.alpha(R(x + cw, top - 60., 1., 43.), 0., WHITE, 55)
-                    }
-                    b.hit(R(x, top - 72., cw, 70.), format!("nav:{nav}"));
-                }
-            }
-            b.gradient(
-                R(0., -30., w, 92.),
-                0.,
-                if b.dark {
-                    mix(b.main, b.bg, 39)
-                } else if b.main == MAIN {
-                    0x7986f5
-                } else {
-                    b.main
-                },
-                if b.dark {
-                    mix(b.main, b.bg, 64)
-                } else if b.main == MAIN {
-                    0x483acb
-                } else {
-                    b.main
-                },
-            );
+    // This entire drawing is cached with the home header. No bitmap decoding
+    // or calendar artwork allocation is needed during normal scrolling.
+    fn agenda_art(&self, b: &mut Board, base: f32) {
+        let u = (b.w / 390.).clamp(0.75, 1.02);
+        let ox = 10. + (b.w * 0.34 - 118. * u).max(0.) * 0.5;
+        let r = |x: f32, y: f32, w: f32, h: f32| R(ox + x * u, base + (y - 100.) * u, w * u, h * u);
+        b.alpha(r(4., 8., 98., 92.), 44. * u, 0x8ed9ca, 20);
+        b.alpha(r(17., 21., 86., 70.), 12. * u, SCRIM, 85);
+        b.fill(r(16., 17., 84., 69.), 11. * u, 0xaad3cc);
+        b.fill(r(16., 15., 84., 67.), 11. * u, 0xf6fcfa);
+        b.fill(r(16., 15., 84., 20.), 10. * u, PEACH);
+        b.fill(r(16., 25., 84., 9.), 0., PEACH);
+        for x in [32., 75.] {
+            b.fill(r(x, 10., 7., 14.), 3.5 * u, 0x26535a);
+            b.fill(r(x + 1., 9., 5., 13.), 2.5 * u, 0xfffaf0);
         }
-        let menu = R(w - 49., 5., 44., 52.);
-        b.icon(menu, if core { 0xe118 } else { 0xe04d }, 19., WHITE);
-        b.hit(menu, if core { "open:menu" } else { "back" });
-        b.img(R(w - 85., 15., 32., 32.), false);
-        b.rt(R(154., 8., w - 246., 46.), "جدولي", 23.5, WHITE, true);
-        b.hit(R(154., 5., w - 202., 50.), "nav:home");
-        b.alpha(R(16., 8., 133., 46.), 23., WHITE, 75);
-        b.fill(
-            R(17., 9., 131., 44.),
-            22.,
-            if b.dark {
-                mix(b.main, b.bg, 32)
-            } else if b.main == MAIN {
-                0x7a7df4
-            } else {
-                b.main
-            },
-        );
-        for (i, (icon, k)) in [
-            (0xe05d, "open:notifications"),
-            (if b.dark { 0xe17b } else { 0xe414 }, "dark"),
-            (0xe154, "open:search"),
+        for (j, c) in [
+            0xbce2d8, 0xffcc9a, 0xa3c7d3, 0xbce2d8, 0xd2e5ec, 0x61b59f, 0xbce2d8, 0xffcc9a,
+            0xffcc9a, 0xbce2d8, 0xd2e5ec, 0x61b59f,
         ]
         .iter()
         .enumerate()
         {
-            let r = R(17. + i as f32 * 44., 10., 43., 42.);
-            b.icon(r, *icon, 20., WHITE);
-            b.hit(r, *k);
-            if i != 2 {
-                b.alpha(R(r.0 + 43., 23., 1., 16.), 0., WHITE, 55)
+            b.fill(
+                r(
+                    24. + 18. * (j % 4) as f32,
+                    41. + 12. * (j / 4) as f32,
+                    14.,
+                    9.,
+                ),
+                2.6 * u,
+                *c,
+            );
+        }
+        let clock = r(76., 55., 39., 39.);
+        b.fill(clock, 20. * u, 0x143940);
+        b.fill(clock.pad(2. * u), 18. * u, 0x68c0ae);
+        b.fill(clock.pad(5. * u), 15. * u, 0xfffcf3);
+        b.fill(r(94., 64., 3., 12.), 1.5 * u, BRAND);
+        b.fill(r(94., 73., 10., 3.), 1.5 * u, BRAND);
+        b.fill(r(93., 72., 5., 5.), 3. * u, 0xe09155);
+        for (x, y, c) in [(4., 38., PEACH), (111., 16., 0xb3ebe0)] {
+            b.fill(r(x, y + 4., 10., 2.), u, c);
+            b.fill(r(x + 4., y, 2., 10.), u, c);
+        }
+    }
+    pub(crate) fn chrome(&self, b: &mut Board) {
+        let pg = &self.app.page;
+        let (w, h) = (b.w, b.h);
+        let home = pg == "home";
+        let core = matches!(
+            pg.as_str(),
+            "home" | "setup" | "week" | "settings" | "reports"
+        ) && !(pg == "reports" && self.app.report != "library");
+        let top = if home { 234. - self.y.min(172.) } else { 62. };
+        let bar = b.chrome_color();
+        b.hit(R(0., 0., w, top), "");
+        if home && top > 62. {
+            let a = self.app.a();
+            let base = top - 66.;
+            b.fill(R(0., 0., w, top), 0., b.bg);
+            let deep = if b.main == BRAND {
+                if b.dark {
+                    0x14363b
+                } else {
+                    0x1e5055
+                }
+            } else {
+                mix(bar, WHITE, 7)
+            };
+            b.fill(R(0., -27., w, base + 27.), 24., deep);
+            self.agenda_art(b, base);
+            let left = (w * 0.39).min(w * 0.24 + 62.);
+            let right = w - 17.;
+            let area = right - left;
+            b.icon(R(right - 15., base - 97., 15., 27.), 0xe067, 14., PEACH);
+            b.rt(
+                R(left, base - 97., area - 20., 27.),
+                &ar(format!("العام الدراسي {}", a.year)),
+                13.,
+                PEACH,
+                true,
+            );
+            b.rt(
+                R(left, base - 71., area, 34.),
+                if a.name.trim().is_empty() {
+                    "مرحبًا بك في جدولي"
+                } else {
+                    &a.name
+                },
+                20.,
+                WHITE,
+                true,
+            );
+            let place = if !a.city.is_empty() {
+                a.city.as_str()
+            } else if !a.director.is_empty() {
+                a.director.as_str()
+            } else {
+                "المدرسة وأوقات الدوام"
+            };
+            b.icon(R(right - 15., base - 39., 15., 27.), 0xe114, 14., 0xc4e5de);
+            b.rt(
+                R(left, base - 39., area - 19., 27.),
+                place,
+                13.,
+                0xd5eae7,
+                false,
+            );
+            b.hit(R(left, base - 103., area, 99.), "nav:school");
+            let metrics = R(14., base + 10., w - 28., 56.);
+            if self.app.db.no_stats {
+                b.btn(metrics, "إعداد الجدول", "nav:setup", true);
+            } else {
+                b.card(metrics);
+                let cw = metrics.2 / 3.;
+                for (j, (n, label, nav, icon)) in [
+                    (a.grade_groups().len(), "صفوف دراسية", "classes", 0xe233),
+                    (a.teachers.len(), "معلّمًا", "teachers", 0xe1a3),
+                    (a.lessons.len(), "حصة موزّعة", "week", 0xe2b6),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let x = w - 14. - (j + 1) as f32 * cw;
+                    let center = x + cw * 0.5;
+                    b.mid(
+                        R(center - 34., metrics.1 + 3., 49., 26.),
+                        &ar(n),
+                        18.,
+                        b.accent,
+                        true,
+                    );
+                    b.icon(
+                        R(center + 11., metrics.1 + 4., 21., 24.),
+                        icon,
+                        16.,
+                        b.accent,
+                    );
+                    b.mid(
+                        R(x + 2., metrics.1 + 27., cw - 4., 23.),
+                        label,
+                        12.,
+                        b.muted,
+                        true,
+                    );
+                    if j > 0 {
+                        b.fill(R(x + cw, metrics.1 + 10., 1., 36.), 0., b.edge);
+                    }
+                    b.hit(R(x, metrics.1, cw, metrics.3), format!("nav:{nav}"));
+                }
             }
         }
+        b.fill(R(0., 0., w, 62.), 0., bar);
+        let menu = R(w - 46., 5., 42., 52.);
+        b.icon(menu, if core { 0xe118 } else { 0xe04d }, 20., WHITE);
+        b.hit(menu, if core { "open:menu" } else { "back" });
+        for (i, (icon, k)) in [
+            (0xe05d, "open:notifications"),
+            (if b.dark { 0xe17b } else { 0xe121 }, "dark"),
+            (0xe154, "open:search"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = R(9. + i as f32 * 41., 9., 41., 44.);
+            b.icon(r, icon, 19., WHITE);
+            b.hit(r, k);
+        }
         if !self.app.seen {
-            b.fill(R(42., 18., 9., 9.), 5., WHITE);
-            b.fill(R(43., 19., 7., 7.), 4., 0xff972e)
+            b.fill(R(32., 17., 9., 9.), 5., bar);
+            b.fill(R(33., 18., 7., 7.), 4., PEACH);
         }
         if self.full && pg != "reports" {
             b.btn(
@@ -578,27 +636,39 @@ impl Native {
             );
             return;
         }
+        let distribute = R(137., 12., (w - 280.).clamp(52., 88.), 38.);
+        b.fill(distribute, 12., PEACH);
+        let glyph = if distribute.2 >= 72. { 22. } else { 0. };
+        b.mid(
+            R(distribute.0 + 4., 12., distribute.2 - glyph - 8., 38.),
+            "توزيع",
+            14.,
+            BRAND,
+            true,
+        );
+        if glyph > 0. {
+            b.icon(
+                R(distribute.0 + distribute.2 - 28., 12., 23., 38.),
+                0xe35a,
+                17.,
+                BRAND,
+            );
+        }
+        b.hit(distribute.pad(-2.), "nav:distribute");
+        b.img(R(w - 79., 15., 32., 32.), false);
+        let name_x = distribute.0 + distribute.2 + 7.;
+        b.rt(
+            R(name_x, 7., w - name_x - 85., 48.),
+            "جدولي",
+            23.,
+            WHITE,
+            true,
+        );
+        b.hit(R(name_x, 5., w - name_x - 46., 52.), "nav:home");
         b.fill(R(0., h - 93., w, 93.), 0., b.bg);
         b.hit(R(0., h - 93., w, 93.), "");
-        b.alpha(R(16., h - 80., w - 32., 66.), 34., b.main, 49);
-        b.gradient(
-            R(16., h - 86., w - 32., 66.),
-            34.,
-            if b.dark {
-                mix(b.main, b.bg, 41)
-            } else if b.main == MAIN {
-                0x655aee
-            } else {
-                b.main
-            },
-            if b.dark {
-                mix(b.main, b.bg, 64)
-            } else if b.main == MAIN {
-                0x4739c9
-            } else {
-                b.main
-            },
-        );
+        b.alpha(R(14., h - 76., w - 28., 66.), 22., bar, 30);
+        b.fill(R(14., h - 81., w - 28., 66.), 22., bar);
         if pg == "availability" {
             self.selection_toolbar(b);
         }
@@ -609,27 +679,27 @@ impl Native {
             "week" | "issues" | "absence" | "archive" => 2,
             _ => 1,
         };
-        let mut right = w - 23.;
-        for &id in &[0, 1, 2, 6, 14] {
-            let on = id == active;
-            let width = (w - 46.) / (if on { 4.41 } else { 5.17 });
-            right -= width;
-            let color = if on { b.accent } else { WHITE };
-            let r = R(right, h - 81., width, 56.);
+        let width = (w - 40.) / 5.;
+        for (j, id) in [0, 1, 2, 6, 14].into_iter().enumerate() {
+            let x = w - 20. - width * (j + 1) as f32;
+            let on = active == id;
+            let r = R(x, h - 76., width, 56.);
+            let fg = if on { PEACH } else { WHITE };
             if on {
-                b.fill(r, 28., b.surface)
+                b.alpha(r, 16., WHITE, 25);
             }
-            b.icon(R(right, h - 77., width, 27.), GLYPHS[id], 20., color);
+            b.icon(R(x, h - 73., width, 26.), GLYPHS[id], 20., fg);
             b.mid(
-                R(right + 3., h - 51., width - 6., 20.),
+                R(x + 2., h - 48., width - 4., 22.),
                 if id == 2 { "الجدول" } else { NAV[id].1 },
-                10.8f32.min((width / 4.8).min(13.) / b.zoom),
-                color,
+                11.5,
+                fg,
                 true,
             );
             b.hit(r, format!("nav:{}", NAV[id].0));
         }
     }
+
     fn short_week(&self, b: &Board) -> bool {
         self.app.page == "week" && b.viewport_h < 818.
     }
@@ -654,9 +724,15 @@ impl Native {
         let r = R(left + offset, y, b.w - left * 2. - offset, 48.);
         b.fill(r, 14., b.edge);
         b.fill(r.pad(1.), 13., b.bg);
-        b.rt(R(40., y - 9., b.w - 80., 18.), label, 11., b.muted, false);
         b.rt(
-            R(66. + offset, y + 8., b.w - 82. - left - offset, 31.),
+            R(r.0 + 42., y + 1., r.2 - 58., 18.),
+            label,
+            10.6,
+            b.muted,
+            false,
+        );
+        b.rt(
+            R(66. + offset, y + 17., b.w - 82. - left - offset, 27.),
             name.map_or("اختر", |s| s),
             13.,
             b.ink,
@@ -703,7 +779,18 @@ impl Native {
                     a.classes.is_empty()
                 })
         {
-            note(b, y, "أضف بيانات المدرسة من إعداد الجدول");
+            if today {
+                *y += 32.;
+            }
+            b.row(
+                R(16., *y, w - 32., 76.),
+                GLYPHS[1],
+                0,
+                "إعداد الجدول",
+                "أضف بيانات المدرسة للبدء",
+                "nav:setup",
+            );
+            *y += 88.;
             return w;
         }
         let zoom = if today {
@@ -711,11 +798,11 @@ impl Native {
         } else {
             0.7 + self.app.zoom as f32 * 0.15
         };
-        let gutter = if today { 50. } else { 52. };
-        let inset = gutter + if today { 27. } else { 17. };
+        let gutter = if today { 45. } else { 52. };
+        let inset = gutter + if today { 22. } else { 17. };
         let room = (w - inset).max(1.);
         let cw = if today {
-            (room / cols as f32).max(46.)
+            (room / cols as f32).max(41.)
         } else {
             room / cols as f32 * zoom.max(1.)
         };
@@ -736,7 +823,7 @@ impl Native {
             a.class_periods(self.app.c)
         };
         let h = if today {
-            51.
+            (b.viewport_h * 0.058).clamp(45., 56.)
         } else {
             // Use the grid position in document coordinates. The scrolling
             // backing store is taller than the physical display.
@@ -789,6 +876,16 @@ impl Native {
                     + p;
                 let c = if today { j } else { self.app.c };
                 let r = R(x, *y + 32. + h * p as f32, cw, h).pad(1.8);
+                if teacher
+                    && !a
+                        .classes
+                        .iter()
+                        .enumerate()
+                        .any(|(index, _)| p < a.period_limit(index, k / 16))
+                    && !a.lessons.iter().any(|l| l.t == self.app.t && l.k == k)
+                {
+                    continue;
+                }
                 if !teacher && p >= a.period_limit(c, k / 16) {
                     // No placeholder, + button or touch target outside the day.
                     continue;
@@ -803,15 +900,34 @@ impl Native {
                 };
                 if let Some(l) = value {
                     let (fg, bg) = self.card_colors(b, l, teacher);
-                    b.fill(r, 10., bg);
+                    b.fill(r, 9., bg);
                     let name = &a.subjects[l.s].name;
-                    let text = if (today && r.2 < 84.) || (!today && r.2 < 110. * b.zoom) {
+                    let text = if today && r.2 < 82. {
+                        let short = match name.trim() {
+                            "اللغة العربية" => "عربي",
+                            "اللغة الإنجليزية" | "اللغة الانجليزية" => {
+                                "إنجليزي"
+                            }
+                            "التربية الإسلامية" | "التربية الاسلامية" => {
+                                "إسلامية"
+                            }
+                            "التربية الرياضية" => "رياضة",
+                            "التربية الفنية" => "فنية",
+                            "الرياضيات" => "رياضيات",
+                            "الاجتماعيات" => "اجتماعيات",
+                            "العلوم" => "علوم",
+                            _ => name.as_str(),
+                        };
+                        short.replacen(' ', "\n", 1)
+                    } else if !today && r.2 < 110. * b.zoom {
                         name.replacen(' ', "\n", 1)
                     } else {
                         name.to_string()
                     };
                     let compact_name;
-                    let sub = if teacher && cw < 108. {
+                    let sub = if today {
+                        a.teachers[l.t].name.split_whitespace().next().unwrap_or("")
+                    } else if teacher && cw < 108. {
                         compact_name = short_class(&a.classes[l.c].name);
                         &compact_name
                     } else if teacher {
@@ -819,8 +935,10 @@ impl Native {
                     } else {
                         &a.teachers[l.t].name
                     };
-                    let sh = if today || self.app.compact {
+                    let sh = if self.app.compact || (today && text.contains('\n')) {
                         0.
+                    } else if today {
+                        16.
                     } else {
                         (20. * b.zoom).min(r.3 * 0.29)
                     };
@@ -838,7 +956,7 @@ impl Native {
                             15.
                         },
                         fg,
-                        !today,
+                        true,
                     );
                     if sh > 0. {
                         b.mid(
@@ -872,7 +990,7 @@ impl Native {
             }
         }
         for rect in [
-            R(w - gutter, *y, gutter - 17., height),
+            R(w - gutter, *y, gutter - 17., height - 12.),
             R(0., *y, 16., height),
         ] {
             b.fill(rect, 0., if rect.0 == 0. { b.bg } else { b.surface });
@@ -931,40 +1049,46 @@ impl Native {
             return self.preview(b);
         }
         if pg == "home" {
-            y = 256. - self.y;
-            b.card(R(16., y, w - 32., 87.));
-            let unit = (w - 54.) / 336.;
+            y = 248. - self.y;
+            b.card(R(16., y, w - 32., 124.));
             let title = if self.home_date.stamp() == app.date {
                 "جدول اليوم".into()
             } else {
                 format!("جدول {}", DAYS[self.home_date.day()])
             };
-            b.rt(
-                R(w - 27. - 84. * unit, y + 14., 84. * unit, 38.),
-                &title,
-                15.,
+            b.icon(R(w - 52., y + 10., 26., 38.), 0xe2b8, 19., b.accent);
+            b.rt(R(150., y + 10., w - 208., 38.), &title, 17., b.ink, true);
+            b.icon(R(23., y + 9., 22., 41.), 0xe04c, 16., b.accent);
+            b.mid(
+                R(45., y + 9., 91., 41.),
+                "الجدول الكامل",
+                13.,
+                b.accent,
+                true,
+            );
+            b.hit(R(21., y + 4., 124., 48.), "openfull");
+            let date_box = R(25., y + 53., w - 50., 44.);
+            b.fill(date_box, 12., b.edge);
+            b.fill(date_box.pad(1.), 11., b.bg);
+            b.mid(
+                R(76., y + 53., w - 152., 44.),
+                &format!("{} {}", self.home_date.label(), ar(self.home_date.0)),
+                13.,
                 b.ink,
                 true,
             );
-            let calendar = R(w - 27. - 190. * unit, y + 10., 104. * unit, 48.);
-            b.mid(
-                R(calendar.0 + 12., calendar.1, calendar.2 - 12., 48.),
-                &self.home_date.label(),
-                10.6,
-                b.muted,
-                false,
-            );
-            b.icon(R(calendar.0, y + 10., 14., 48.), 0xe071, 12., b.muted);
-            b.hit(calendar, "open:calendar");
-            b.rt(
-                R(27., y + 14., 141. * unit, 38.),
-                "الجدول الكامل ←",
-                12.,
-                b.accent,
-                false,
-            );
-            b.hit(R(27., y + 10., 141. * unit, 45.), "openfull");
-            y += 60.;
+            b.icon(R(66., y + 53., 19., 44.), 0xe071, 14., b.accent);
+            b.hit(R(67., y + 53., w - 134., 44.), "open:calendar");
+            for (x, ic, act) in [
+                (w - 68., 0xe073, "shift-day:prev"),
+                (26., 0xe072, "shift-day:next"),
+            ] {
+                let r = R(x, y + 53., 42., 44.);
+                b.fill(r.pad(4.), 10., b.surface);
+                b.icon(r, ic, 16., b.accent);
+                b.hit(r, act);
+            }
+            y += 103.;
             let wide = self.grid(b, &mut y, true);
             self.home_sections(b, &mut y);
             return (y, wide);
@@ -1000,14 +1124,7 @@ impl Native {
                     ("إدارة الجدول", &[10, 12, 13][..]),
                 ] {
                     label(b, &mut y, t);
-                    y += 10.;
-                    for &i in ids {
-                        if i == 4 {
-                            stage_classes(b, &mut y, &app.db)
-                        } else {
-                            link(b, &mut y, i, a)
-                        }
-                    }
+                    section_links(b, &mut y, ids, &app.db);
                     y += 8.;
                 }
             }
@@ -1030,7 +1147,7 @@ impl Native {
                 y += 10.;
                 let r = R(29., y, w - 58., 52.);
                 b.fill(r, 15., b.edge);
-                b.fill(r.pad(1.), 14., if b.dark { b.bg } else { 0xf9fafc });
+                b.fill(r.pad(1.), 14., b.bg);
                 let tw = (r.2 - 10.) / 2.;
                 for (i, (label, mode)) in [("جدول الصف", "class"), ("جدول المعلم", "teacher")]
                     .iter()
@@ -1039,13 +1156,23 @@ impl Native {
                     let rect = R(34. + (1 - i) as f32 * tw, y + 5., tw, 42.);
                     let active = app.mode == *mode;
                     if active {
-                        b.fill(rect, 12., b.selection.unwrap_or(b.surface))
+                        if let Some(c) = b.selection {
+                            b.fill(rect, 12., c)
+                        } else {
+                            b.selected(rect)
+                        }
                     }
                     b.text(
                         rect,
                         label,
                         14.,
-                        if active { b.accent } else { b.muted },
+                        if active && b.selection.is_none() {
+                            WHITE
+                        } else if active {
+                            b.accent
+                        } else {
+                            b.muted
+                        },
                         2,
                         0,
                     );
@@ -1118,7 +1245,7 @@ impl Native {
                         let pill = R(right, y + 7., cw, 31.);
                         b.fill(pill, 16., if active { b.main } else { b.edge });
                         if !active {
-                            b.fill(pill.pad(1.), 15., if b.dark { b.bg } else { 0xf9fafc })
+                            b.fill(pill.pad(1.), 15., b.bg)
                         }
                     }
                     let fg = if active { WHITE } else { b.accent };
@@ -1646,7 +1773,7 @@ impl Native {
             *y += 58.;
             let query = review::normalize(query);
             let before = *y;
-            for row in groups {
+            for (index, row) in groups.into_iter().enumerate() {
                 let grade = row.title;
                 let ids = &row.members;
                 if !query.is_empty()
@@ -1660,7 +1787,7 @@ impl Native {
                 let top = *y;
                 let card = R(14., top, w - 28., 130.);
                 b.card(card);
-                let (fg, bg) = b.tone(3);
+                let (fg, bg) = b.tone([0, 2, 4, 3, 7, 5][index % 6]);
                 let ico = R(w - 71., top + 13., 44., 44.);
                 b.fill(ico, 13., bg);
                 b.icon(ico, GLYPHS[4], 21., fg);
@@ -1729,7 +1856,16 @@ impl Native {
                             },
                         ),
                     );
-                    b.mid(r.pad(3.), title, 13., color, true);
+                    if j == 0 {
+                        b.fill(r, 12., b.main);
+                    }
+                    b.mid(
+                        r.pad(3.),
+                        title,
+                        13.,
+                        if j == 0 { WHITE } else { color },
+                        true,
+                    );
                     b.hit(r, action);
                 }
                 *y += 142.;
@@ -2259,6 +2395,9 @@ impl Native {
             ((w - 42. - first) / cols.max(1) as f32).max(125.)
         };
         let wide = first + cw * cols as f32 + 42.;
+        if rows > 0 && cols > 0 {
+            b.anchors.matrix = Some(y);
+        }
         for i in 0..=rows {
             for j in 0..cols {
                 let r = R(w - 19. - first - (j + 1) as f32 * cw + self.x, y, cw, 52.).pad(3.);

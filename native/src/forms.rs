@@ -390,7 +390,7 @@ impl Native {
         let top = (b.h * 0.1).round();
         self.chrome(b);
         b.hits.clear();
-        b.alpha(R(0., 0., b.w, b.h), 0., 0x212947, 112);
+        b.alpha(R(0., 0., b.w, b.h), 0., SCRIM, 112);
         b.hit(R(0., 0., b.w, b.h), "back");
         let mut sheet = Board::screen(b.f, width, b.h - top, b.scale);
         sheet.bg = b.bg;
@@ -460,7 +460,14 @@ impl Native {
             "result" if app.comparing => "مقارنة حلول التوزيع",
             "calendar" => "اختيار اليوم",
             "weeks" => "تكرار الجدول",
-            "pick" => "اختر من القائمة",
+            "pick" => match id {
+                "t" | "abs" => "اختيار المعلّم",
+                "c" => "اختيار الصف والشعبة",
+                "day" => "اختيار اليوم",
+                "scope-c" => "اختيار الصف",
+                "scope-s" => "اختيار المادة",
+                _ => "اختر من القائمة",
+            },
             "shortcut" => "الوصول السريع",
             "look" => "تخصيص الواجهة",
             "preflight" => "الفحص الذكي قبل التوزيع",
@@ -589,7 +596,17 @@ impl Native {
                 }
                 "pick" => {
                     if id.starts_with("scope") {
-                        button(b, y, "الكل", format!("value:{id}:0"), false)
+                        button(
+                            b,
+                            y,
+                            "الكل",
+                            format!("value:{id}:0"),
+                            if id == "scope-c" {
+                                app.scope_c == 0
+                            } else {
+                                app.scope_s == 0
+                            },
+                        )
                     }
                     if id == "day" {
                         for &d in &a.days {
@@ -620,7 +637,14 @@ impl Native {
                         for j in order {
                             let t = names[j];
                             let index = j + id.starts_with("scope") as usize;
-                            button(b, y, t, format!("value:{id}:{index}"), false)
+                            let active = match id {
+                                "t" => app.t == j,
+                                "c" => app.c == j,
+                                "abs" => app.absent == j,
+                                "scope-s" => app.scope_s == index,
+                                _ => false,
+                            };
+                            button(b, y, t, format!("value:{id}:{index}"), active)
                         }
                     }
                 }
@@ -904,13 +928,13 @@ impl Native {
                 true,
             );
             let close = R(10., 7., 48., 48.);
-            b.icon(close, 0xe1b1, 19., b.accent);
-            b.hit(close, "back");
+            b.sheet_close(close, "back");
             b.fill(R(0., 61., w, 1.), 0., b.edge);
             return (top, w);
         }
         b.fill(R(0., 0., w, 73.), 0., b.surface);
         b.hit(R(0., 0., w, 73.), "");
+        b.fill(R(0., 72., w, 1.), 0., b.edge);
         b.rt(R(92., 10., w - 110., 50.), heading, 19., b.ink, true);
         b.btn(
             R(14., 14., 70., 43.),
@@ -1222,7 +1246,7 @@ impl Native {
             label(b, y, &a.classes[c].name);
             if let Some((_, u)) = self.app.swap {
                 for (pos, heading, tone) in [
-                    (u, "الحصة المختارة", 0x7548bd),
+                    (u, "الحصة المختارة", 0x266763),
                     (z, "الوجهة المتاحة", 0x17824f),
                 ] {
                     let ink = if b.dark { mix(tone, WHITE, 62) } else { tone };

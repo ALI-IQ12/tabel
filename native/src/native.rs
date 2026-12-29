@@ -580,6 +580,13 @@ impl Native {
                     self.message("أدخل تاريخًا صحيحًا بين عامي ١٩٠٠ و٢٢٠٠")
                 }
             }
+            "shift-day" => {
+                let next = self.home_date.shift(if k == "next" { 1 } else { -1 });
+                if (1900..=2200).contains(&next.0) {
+                    self.home_date = next;
+                    self.x = 0.;
+                }
+            }
             "weekday" => {
                 self.x = 0.;
                 self.y = 0.;
@@ -1043,6 +1050,18 @@ impl Native {
                 105.
             })
         .max(0.);
+        // Even if a fitted grid barely fits, let its first row move up
+        // below the toolbar. The anchor moves with the cached scroll strip.
+        if self.app.modal.is_empty() {
+            let header = b
+                .anchors
+                .labels
+                .or(b.anchors.matrix)
+                .or_else(|| b.anchors.week.map(|(y, _, _)| y));
+            if let Some(y) = header {
+                self.height = self.height.max((y + self.y - 62.).round());
+            }
+        }
         self.width = (wide - w).max(0.);
         if self.x > self.width + 0.5 || self.y > self.height + 0.5 {
             self.x = self.x.min(self.width);
@@ -1070,7 +1089,7 @@ impl Native {
             }
             let height = 44. + (message.lines().count().saturating_sub(1).min(3) * 21) as f32;
             let r = R(19., h - 99. - height, w - 38., height);
-            b.fill(r, 14., INK);
+            b.fill(r, 14., BRAND);
             b.mid(r.pad(8.), &message, 12., WHITE, false);
             b.hit(r, "")
         }

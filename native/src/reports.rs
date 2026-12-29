@@ -72,6 +72,33 @@ pub(crate) fn subject_kind(name: &str) -> Option<usize> {
     .iter()
     .position(|t| norm.contains(t))
 }
+/// Shared screen and individual-report palette. Other templates keep their
+/// original swatches, including all six whole-school export layouts.
+pub(crate) fn lesson_palette(id: usize, name: &str, class: Option<usize>) -> (u32, u32) {
+    const PAIRS: [(u32, u32); 10] = [
+        (0x365984, 0xe6effa),
+        (0x176457, 0xdff1eb),
+        (0x8a5338, 0xf8eadd),
+        (0x654d89, 0xeee9f8),
+        (0x914560, 0xf7e8ee),
+        (0x7e4e73, 0xf6e9f4),
+        (0x236478, 0xddeff4),
+        (0x795c24, 0xf6efd9),
+        (0x506438, 0xe9efdf),
+        (0x485b6d, 0xe6ecf2),
+    ];
+    if let Some(c) = class {
+        return PAIRS[[1, 0, 2, 3, 8, 6, 7, 4, 9, 5][c % PAIRS.len()]];
+    }
+    let k = match subject_kind(name) {
+        Some(k) => k,
+        None if name.contains("اجتماع") => 7,
+        None if name.contains("حاسوب") => 8,
+        None => id % PAIRS.len(),
+    };
+    PAIRS[k]
+}
+
 pub fn tint(s: usize, n: &str) -> u32 {
     if let Some(i) = subject_kind(n) {
         return [
@@ -721,7 +748,18 @@ pub fn build(a: &School, kind: &str, selected: usize, o: &Options) -> Vec<Page> 
                         });
                         let mut cell = Cell::label("—");
                         for &l in lessons {
-                            let x = Cell::lesson(a, Some(l), if kind == "teacher" { 3 } else { 2 });
+                            let mut x =
+                                Cell::lesson(a, Some(l), if kind == "teacher" { 3 } else { 2 });
+                            let subject = &a.subjects[l.s];
+                            if subject.tint.is_none() {
+                                let (fg, bg) = lesson_palette(
+                                    l.s,
+                                    &subject.name,
+                                    (kind == "teacher").then_some(l.c),
+                                );
+                                x.bg = Some(bg);
+                                x.fg = Some(fg);
+                            }
                             if cell.lesson.is_none() {
                                 cell = x
                             } else {
