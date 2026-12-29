@@ -189,6 +189,26 @@ mod tests {
         }
     }
     #[test]
+    fn two_sections_fit_two_sheets_across_models_and_paper_sizes() {
+        let a = school();
+        for model in 1..=6 {
+            for paper in 0..=2 {
+                let opts = Options {
+                    model,
+                    paper,
+                    by_section: true,
+                    ..Default::default()
+                };
+                let pages = build(&a, "all", 0, &opts);
+                let count = pages
+                    .iter()
+                    .map(|page| crate::document::split(page, &opts).len())
+                    .sum::<usize>();
+                assert_eq!(count, 2, "model {model}, paper {paper}");
+            }
+        }
+    }
+    #[test]
     fn print_choice_only_applies_to_output_and_preview() {
         let mut u = ui(school());
         let a = u.app.a().clone();

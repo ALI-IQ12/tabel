@@ -305,7 +305,10 @@ pub fn split(p: &Page, o: &Options) -> Vec<Sheet> {
     let head = p.header_rows();
     let mut out = vec![];
     let mut start = head;
+    // A six-grade group with five school days and seven periods should
+    // stay on its own sheet. Wider or longer groups still paginate as usual.
     let cap = match p.model {
+        _ if p.section.is_some() && rows.saturating_sub(head) <= 35 => rows,
         1 => {
             (((if w > h { h * 0.902 } else { h - 128. })
                 - 45.
@@ -592,7 +595,16 @@ pub(crate) fn trial_grid(
         54.
     };
     let size = if print {
-        (10.5 * ratio).clamp(7.8, 12.)
+        let size = (10.5 * ratio).clamp(7.8, 12.);
+        if p.section.is_some() {
+            size.min(if pair {
+                (row - 2.) * 0.85
+            } else {
+                (row - 1.) * 0.45
+            })
+        } else {
+            size
+        }
     } else {
         12.5
     };
