@@ -1,0 +1,130 @@
+name: Check Android upgrade from 2.0 and attach verified 2.0.1 APK
+on:
+  push:
+    branches: [jadwali-release-asset-2.0.1]
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    if: github.repository == 'ALI-IQ12/tabel'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [33, 35]
+    env:
+      API_LEVEL: ${{ matrix.api }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify both release files
+        run: |
+          set -eu
+          curl -fsSL --retry 2 --max-time 120 "https://github.com/ALI-IQ12/tabel/releases/download/v2.0/Jadwali-School-v2.0.apk" -o Jadwali-School-v2.0.apk
+          echo '5759be336810006275b200ebea8379a6da7501a20b6c3c0df097d8bece847453  Jadwali-School-v2.0.apk' | sha256sum -c
+          echo 'abb7cf5357baebbdacd308457b80efc36f0a90e6c38c76670d5ff26f09e7d46f  Jadwali-School-v2.0.1.apk' | sha256sum -c
+      - name: Prepare Android emulator
+        run: |
+          set -eu
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          if [ ! -w /dev/kvm ]; then sudo setfacl -m u:"$USER":rw /dev/kvm; fi
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "platform-tools" "system-images;android-${API_LEVEL};google_apis;x86_64" >/dev/null
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd120"
+          mkdir -p "$ANDROID_AVD_HOME/jadwali120.avd"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo "path=$ANDROID_AVD_HOME/jadwali120.avd" > "$ANDROID_AVD_HOME/jadwali120.ini"
+          echo "target=android-${API_LEVEL}" >> "$ANDROID_AVD_HOME/jadwali120.ini"
+          cat > "$ANDROID_AVD_HOME/jadwali120.avd/config.ini" <<INI
+          AvdId=jadwali120
+          avd.ini.displayname=jadwali120
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          hw.cpu.ncore=2
+          hw.ramSize=2304
+          hw.lcd.width=720
+          hw.lcd.height=1560
+          hw.lcd.density=300
+          hw.mainKeys=no
+          hw.keyboard=yes
+          image.sysdir.1=system-images/android-${API_LEVEL}/google_apis/x86_64/
+          disk.dataPartition.size=4294967296
+          tag.id=google_apis
+          tag.display=Google APIs
+          target=android-${API_LEVEL}
+          vm.heapSize=384
+          INI
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+      - name: Verify installation, foreground activity and persistent process
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" @jadwali120 -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader -feature -Vulkan -camera-back none -camera-front none -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..80}; do
+            if ! kill -0 "$pid" 2>/dev/null; then tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; fi
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; then break; fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1
+          adb shell input keyevent 82
+          adb shell cmd connectivity airplane-mode enable
+          test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
+          package=iq.school.timetable
+          adb shell getprop ro.build.version.release
+          echo "Clean installation of release"
+          timeout 100 adb install --no-streaming Jadwali-School-v2.0.1.apk
+          adb shell pm path "$package"
+          adb uninstall "$package"
+          echo "Installing 2.0, then updating in place to 2.0.1"
+          for version in 2.0 2.0.1; do
+            apk="Jadwali-School-v$version.apk"
+            timeout 100 adb install -r --no-streaming "$apk"
+            adb shell dumpsys package "$package" > "$RUNNER_TEMP/pkg"
+            grep -F "versionName=$version" "$RUNNER_TEMP/pkg"
+            initial=$(grep -m1 'firstInstallTime=' "$RUNNER_TEMP/pkg")
+            if [ "$version" = 2.0 ]; then old="$initial"; else test "$initial" = "$old"; grep 'versionCode=123 ' "$RUNNER_TEMP/pkg"; fi
+            adb shell am start -W -n "$package/.MainActivity" | tee "$RUNNER_TEMP/start"
+            grep 'Status: ok' "$RUNNER_TEMP/start"
+            sleep 5
+            adb shell pidof "$package"
+            adb shell dumpsys activity activities > "$RUNNER_TEMP/activities"
+            grep -E '(mResumedActivity|topResumedActivity|ResumedActivity).*iq.school.timetable' "$RUNNER_TEMP/activities"
+            adb shell am force-stop "$package"
+          done
+          adb shell am start -W -n "$package/.MainActivity"
+          sleep 3
+          adb shell pidof "$package"
+          echo "Upgrade and cold launch passed"
+  attach:
+    needs: upgrade
+    if: github.repository == 'ALI-IQ12/tabel'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check the exact signed APK and attach only to the matching 2.0.1 draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Jadwali-School-v2.0.1.apk
+          digest=abb7cf5357baebbdacd308457b80efc36f0a90e6c38c76670d5ff26f09e7d46f
+          echo "$digest  $apk" | sha256sum --check
+          tools=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -1)
+          if test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"; then tools="$ANDROID_HOME/build-tools/35.0.0/apksigner"; fi
+          "$tools" verify --verbose --print-certs "$apk" | tee signers.txt
+          grep -Fi 'certificate SHA-256 digest: 235e3fb10e2ec7112eff80f1ec50dcc92f6caf6c17943cb98be6cf7805e4a541' signers.txt
+          "$(dirname "$tools")/aapt" dump badging "$apk" > manifest.txt
+          grep -F "package: name='iq.school.timetable' versionCode='123' versionName='2.0.1'" manifest.txt
+          endpoint="repos/$GITHUB_REPOSITORY/releases/501663487"
+          gh api "$endpoint" | jq -e '.draft and .tag_name == "v2.0.1" and .target_commitish == "601e5d136e49bf4b9aef456bdbbfae2e66f10cf5" and (.assets | length == 0)'
+          gh release upload v2.0.1 "$apk" --repo "$GITHUB_REPOSITORY"
+          gh api "$endpoint" | jq -e --arg digest "sha256:$digest" '.draft and .assets[0].name == "Jadwali-School-v2.0.1.apk" and .assets[0].state == "uploaded" and .assets[0].digest == $digest'
