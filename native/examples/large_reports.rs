@@ -47,7 +47,7 @@ fn main() {
     for (cmd, m) in [
         ("all", 1),
         ("all", 3),
-        ("work", 1),
+        ("allocations", 1),
         ("matrix", 1),
         ("needs", 1),
         ("allocations", 1),

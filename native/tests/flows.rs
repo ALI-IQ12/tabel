@@ -38,7 +38,7 @@ fn ui_session() {
     assert_eq!(pages.len(), 4);
     assert!(pages[1].details.contains("٢٠٢٥/٠١/٠١"));
     assert!(pages[1].footer.contains("حسن"));
-    for kind in ["work", "needs", "matrix", "all", "teacher", "class"] {
+    for kind in ["allocations", "needs", "matrix", "all", "teacher", "class"] {
         u.dispatch(&format!("rep:{kind}"));
         for j in 0..4 {
             u.dispatch("open:output");
@@ -218,7 +218,7 @@ fn small_and_large_screens() {
             "option:weeks:4",
             "open:output",
             "back",
-            "rep:work",
+            "rep:allocations",
             "rep:matrix",
             "rep:needs",
             "rep:teacher",
@@ -347,7 +347,7 @@ fn report_open_scrolls_to_export_at_all_gallery_widths() {
 fn print_view_uses_print_data_and_disallows_unintended_mutations() {
     let mut fonts = Fonts::default();
     let mut ui = Native::with_test_school();
-    for kind in ["teacher", "class", "all", "work", "needs", "matrix"] {
+    for kind in ["teacher", "class", "all", "allocations", "needs", "matrix"] {
         ui.dispatch(&format!("rep:{kind}"));
         ui.dispatch("open:output");
         let saved = ui.snapshot();
@@ -366,7 +366,7 @@ fn print_view_uses_print_data_and_disallows_unintended_mutations() {
         ui.render(&mut fonts, 390., 882., 1.);
         ui.tap(
             33.,
-            if ["work", "needs", "matrix"].contains(&kind) {
+            if ["allocations", "needs", "matrix"].contains(&kind) {
                 448.
             } else {
                 388.

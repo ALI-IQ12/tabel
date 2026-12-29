@@ -1,7 +1,7 @@
 use jadwali::{model::*, reports::*};
 #[test]
 fn original_sample_reports() {
-    for &(kind, _) in &TYPES[..6] {
+    for &(kind, _) in &TYPES {
         for model in 1..=if kind == "all" { 3 } else { 1 } {
             let o = Options {
                 model,
@@ -58,21 +58,27 @@ fn pagination_never_drops_data() {
             paper,
             ..Default::default()
         };
-        for name in ["matrix", "needs", "work"] {
+        for name in ["matrix", "needs", "allocations"] {
             let p = build(&a, name, 0, &o).remove(0);
             let sheets = split(&p, &o);
             let mut seen = std::collections::HashSet::new();
+            // Name, subject and load repeat on every slice of the teacher roster.
+            let pinned = if name == "allocations" { 3 } else { 1 };
             for sheet in sheets {
                 assert_eq!(sheet.rows.first(), Some(&0));
-                assert_eq!(sheet.cols.first(), Some(&0));
+                assert!(sheet.cols.iter().take(pinned).copied().eq(0..pinned));
+                assert_eq!(sheet.cols.last(), Some(&(p.rows[0].len() - 1)));
                 assert_eq!(sheet.rows.last(), Some(&(p.rows.len() - 1)));
                 for &row in &sheet.rows[1..sheet.rows.len() - 1] {
-                    for &col in &sheet.cols[1..sheet.cols.len() - 1] {
+                    for &col in &sheet.cols[pinned..sheet.cols.len() - 1] {
                         assert!(seen.insert((row, col)))
                     }
                 }
             }
-            assert_eq!(seen.len(), (p.rows.len() - 2) * (p.rows[0].len() - 2));
+            assert_eq!(
+                seen.len(),
+                (p.rows.len() - 2) * (p.rows[0].len() - pinned - 1)
+            );
         }
     }
 }
@@ -359,18 +365,18 @@ fn print_school_cards_by_whole_days_and_complete_class_groups() {
 }
 
 #[test]
-fn weekly_load_counts_double_bookings_but_does_not_invent_gaps() {
+fn teacher_load_counts_all_assignments_even_with_double_bookings() {
     let mut a = School::sample();
     let mut copy = a.lessons[0];
     copy.c = (copy.c + 1) % a.classes.len();
     a.lessons.push(copy);
     let o = Options::default();
-    let p = build(&a, "work", 0, &o).remove(0);
+    let p = build(&a, "allocations", 0, &o).remove(0);
     for (t, teacher) in a.teachers.iter().enumerate() {
         let row = p.rows.iter().find(|r| r[0].text == teacher.name).unwrap();
-        assert_eq!(row[6].text, jadwali::solver::gaps(&a, t).to_string());
+        assert_eq!(row[2].text, teacher.load.to_string());
         assert_eq!(
-            row[2].text,
+            row.last().unwrap().text,
             a.lessons.iter().filter(|l| l.t == t).count().to_string()
         );
     }

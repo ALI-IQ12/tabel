@@ -64,7 +64,7 @@ fn main() {
     for (kind, cmd) in [
         ("teacher", "theme:0"),
         ("class", "theme:1"),
-        ("work", "theme:1"),
+        ("allocations", "theme:1"),
         ("needs", "theme:0"),
         ("matrix", "theme:0"),
         ("all", "theme:0"),

@@ -352,7 +352,6 @@ mod school_scroll_tests {
             "rep:teacher",
             "rep:class",
             "rep:needs",
-            "rep:work",
             "rep:matrix",
             "rep:allocations",
         ] {

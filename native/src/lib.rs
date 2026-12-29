@@ -1442,11 +1442,12 @@ impl App {
                 return Ok(());
             }
             "rep" => {
-                self.report = if e.v.is_empty() {
-                    par(1).into()
-                } else {
-                    e.v.clone()
-                };
+                let kind = if e.v.is_empty() { par(1) } else { &e.v };
+                self.report = match kind {
+                    "work" => "allocations",
+                    _ => kind,
+                }
+                .into();
                 self.go("reports");
                 if matches!(self.report.as_str(), "teacher" | "class") {
                     self.mode = self.report.clone()
@@ -3422,7 +3423,7 @@ mod engine_tests {
                 .flat_map(|line| line[l * 4..r * 4].iter().copied())
                 .collect::<Vec<_>>()
         };
-        for kind in ["needs", "work", "matrix"] {
+        for kind in ["needs", "allocations", "matrix"] {
             let mut ui = Native::with_test_school();
             ui.app.db.scale = 140;
             ui.dispatch(&format!("rep:{kind}"));
@@ -3434,9 +3435,16 @@ mod engine_tests {
             let first = ui.active_report_page().unwrap() as *const _;
             ui.drag(5000., 0.);
             let sideways = draw(&mut ui);
+            // The allocation grid pins a 25.5% name column and a 49 dp header
+            // at this scale. Sample only the pinned cells, not the next column/row.
+            let (left, bottom) = if kind == "allocations" {
+                (234, 110)
+            } else {
+                (222, 119)
+            };
             assert!(std::ptr::eq(first, ui.active_report_page().unwrap()));
             assert!(
-                band(&before, 222, 304, 155, 360) == band(&sideways, 222, 304, 155, 360),
+                band(&before, left, 304, 155, 360) == band(&sideways, left, 304, 155, 360),
                 "name moved in {kind}"
             );
             assert!(
@@ -3446,11 +3454,11 @@ mod engine_tests {
             ui.drag(0., -116.);
             let down = draw(&mut ui);
             assert!(
-                band(&down, 16, 303, 65, 119) == band(&sideways, 16, 303, 65, 119),
+                band(&down, 16, 303, 65, bottom) == band(&sideways, 16, 303, 65, bottom),
                 "header moved in {kind}"
             );
             assert!(
-                band(&down, 222, 304, 155, 360) != band(&sideways, 222, 304, 155, 360),
+                band(&down, left, 304, 155, 360) != band(&sideways, left, 304, 155, 360),
                 "rows stuck in {kind}"
             );
         }
@@ -3882,7 +3890,7 @@ mod engine_tests {
     #[test]
     fn list_reports_reach_the_last_column_without_changing_the_export() {
         let mut fonts = render::Fonts::default();
-        for kind in ["work", "needs", "matrix"] {
+        for kind in ["allocations", "needs", "matrix"] {
             let mut ui = Native::with_test_school();
             ui.dispatch(&format!("rep:{kind}"));
             let csv = reports::csv(&ui.report());
@@ -3906,18 +3914,35 @@ mod engine_tests {
     }
 
     #[test]
+    fn teacher_load_replaces_the_fourth_tile_without_a_duplicate_link() {
+        let mut fonts = render::Fonts::default();
+        let mut ui = Native::with_test_school();
+        assert_eq!(reports::TYPES[3], ("allocations", "نصاب المعلمين"));
+        for width in [360., 720., 1150.] {
+            ui.dispatch("nav:reports");
+            ui.render(&mut fonts, width, 1280., 1.);
+            let actions = ui
+                .hits
+                .iter()
+                .filter(|(_, s)| s == "rep:allocations")
+                .collect::<Vec<_>>();
+            assert_eq!(actions.len(), 1);
+            assert!(!ui.hits.iter().any(|(_, cmd)| cmd == "rep:work"));
+            let r = actions[0].0;
+            assert_eq!(r.3, 201.);
+            ui.tap(r.0 + r.2 / 2., r.1 + r.3 / 2.);
+            assert_eq!(ui.app.report, "allocations");
+            assert_eq!(ui.app.db.report.paper, 1);
+            assert_eq!(ui.report()[0].heading, "نصاب المعلمين");
+        }
+        ui.dispatch("rep:work");
+        assert_eq!(ui.app.report, "allocations");
+    }
+    #[test]
     fn touch_gallery_to_selected_report_and_download() {
         let mut fonts = render::Fonts::default();
         let mut ui = Native::with_test_school();
-        for kind in [
-            "teacher",
-            "class",
-            "all",
-            "needs",
-            "work",
-            "matrix",
-            "allocations",
-        ] {
+        for kind in ["teacher", "class", "all", "needs", "matrix", "allocations"] {
             ui.dispatch("nav:reports");
             press(&mut ui, &mut fonts, &format!("rep:{kind}"));
             assert_eq!(ui.app.report, kind);

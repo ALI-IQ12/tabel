@@ -47,11 +47,7 @@ struct Sheet {
 impl Sheet {
     fn new(p: &Page) -> Self {
         let mut s = Self {
-            title: if p.kind == "work" {
-                "نصاب المعلمين".into()
-            } else {
-                p.heading.clone()
-            },
+            title: p.heading.clone(),
             school: p.school.clone(),
             date: p.details.clone(),
             footer: if p.model == 2 {

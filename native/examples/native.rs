@@ -27,7 +27,7 @@ fn main() {
     ui.render(&mut fonts, 390., 882., 1.)
         .save_png("target/print.png")
         .unwrap();
-    for id in ["all", "teacher", "class", "work", "needs", "matrix"] {
+    for id in ["all", "teacher", "class", "allocations", "needs", "matrix"] {
         ui.dispatch(&format!("rep:{id}"));
         ui.render(&mut fonts, 390., 882., 1.)
             .save_png(format!("target/report-{id}.png"))

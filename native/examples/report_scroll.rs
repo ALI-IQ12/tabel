@@ -4,8 +4,8 @@ fn main() {
     std::fs::create_dir_all("target/tables").unwrap();
     let mut fonts = Fonts::default();
     for (kind, w, h, dx, dy, label) in [
-        ("work", 390., 738., 0., 0., "work"),
-        ("work", 390., 738., 500., 220., "work-scroll"),
+        ("allocations", 390., 738., 0., 0., "allocations"),
+        ("allocations", 390., 738., 500., 220., "allocations-scroll"),
         ("matrix", 365., 690., 500., 206., "matrix"),
         ("needs", 320., 626., 450., 220.6, "needs"),
         ("needs", 390., 740., 0., 0., "needsall"),

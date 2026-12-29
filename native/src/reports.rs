@@ -5,14 +5,13 @@ mod trial;
 pub use sections::build;
 pub(crate) use sections::{can_split, ordered};
 use serde::{Deserialize, Serialize};
-pub const TYPES: [(&str, &str); 7] = [
+pub const TYPES: [(&str, &str); 6] = [
     ("all", "الجدول الكامل"),
     ("teacher", "جداول المعلمين"),
     ("class", "جداول الصفوف"),
-    ("work", "النصاب الأسبوعي"),
+    ("allocations", "نصاب المعلمين"),
     ("needs", "الحصص المطلوبة"),
     ("matrix", "النصاب لكل صف ومادة"),
-    ("allocations", "نصاب المعلمين"),
 ];
 pub const DAYS_BG: [u32; 7] = [
     0xe6f1df, 0xe4edf8, 0xfff1d9, 0xf2e6f6, 0xe2f2f2, 0xe5f5f2, 0xf0f0e6,
@@ -255,7 +254,6 @@ impl Page {
     pub fn total(&self) -> usize {
         match self.kind.as_str() {
             "needs" => 3,
-            "work" => 1,
             _ => self.rows[0].len() - 1,
         }
     }
@@ -279,11 +277,10 @@ impl Page {
         if self.list() {
             let accent = c
                 == match self.kind.as_str() {
-                    "work" => 2,
                     "needs" => 4,
                     _ => self.rows[0].len() - 1,
                 };
-            let left = matches!((self.kind.as_str(), c), ("work", 3) | ("needs", 5));
+            let left = self.kind == "needs" && c == 5;
             if self.kind == "allocations" && (head || last) {
                 if head {
                     return (if accent { 0x456562 } else { 0x445671 }, 0xffffff);
@@ -319,7 +316,7 @@ impl Page {
             if accent {
                 return (0xe2f7f2, teal);
             }
-            if (left && n < 0) || (self.kind == "work" && c == 4 && n > 0) {
+            if left && n < 0 {
                 return (0xffe4e3, 0xb62938);
             }
             if left && n > 0 {
@@ -516,52 +513,6 @@ fn lists(a: &School, kind: &str) -> Page {
             total.push(Cell::label(a.lessons.len()));
             r.push(total)
         }
-        "work" => {
-            p.heading = "النصاب الأسبوعي للمعلمين".into();
-            r.push(labels([
-                "المعلم",
-                "النصاب",
-                "الموزع",
-                "المتبقي",
-                "الزيادة",
-                "أيام التدريس",
-                "الفجوات",
-            ]));
-            let mut totals = [0; 6];
-            // Count entries, but count each occupied period once for gaps.
-            let mut loads = vec![(0usize, [0u16; 7]); a.teachers.len()];
-            for l in &a.lessons {
-                loads[l.t].0 += 1;
-                loads[l.t].1[l.k / 16] |= 1 << (l.k % 16);
-            }
-            for t in people(a) {
-                let teacher = &a.teachers[t];
-                let (n, busy) = loads[t];
-                let days = busy.iter().filter(|&&m| m != 0).count();
-                let gaps = busy
-                    .iter()
-                    .filter(|&&m| m != 0)
-                    .map(|m| {
-                        (u16::BITS - m.leading_zeros() - m.trailing_zeros() - m.count_ones())
-                            as usize
-                    })
-                    .sum::<usize>();
-                let u = teacher.load;
-                let mut v = vec![Cell::label(&teacher.name)];
-                for (j, n) in [u, n, u.saturating_sub(n), n.saturating_sub(u), days, gaps]
-                    .into_iter()
-                    .enumerate()
-                {
-                    totals[j] += n;
-                    v.push(Cell::label(n))
-                }
-                r.push(v)
-            }
-            let mut total = vec![Cell::label("المجموع")];
-            total.extend(totals.map(Cell::label));
-            total[5] = Cell::label("–");
-            r.push(total)
-        }
         "needs" => {
             p.heading = "الحصص المطلوبة".into();
             r.push(labels([
@@ -651,19 +602,6 @@ fn lists(a: &School, kind: &str) -> Page {
                 i += 1;
             }
             p.daycolors[j] = color;
-        }
-    }
-    if kind == "work" {
-        for i in 1..r.len() - 1 {
-            p.daycolors[i] = Some(
-                DAYS_BG[if r[i][4].text != "0" {
-                    4
-                } else if r[i][3].text != "0" {
-                    2
-                } else {
-                    1
-                }],
-            );
         }
     }
     p

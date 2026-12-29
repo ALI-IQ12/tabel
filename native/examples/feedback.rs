@@ -36,7 +36,7 @@ fn main() {
         ("backup", &["nav:backup"]),
         ("restore", &["nav:backup", "restore"]),
         ("reports", &["theme:1", "nav:reports"]),
-        ("work", &["theme:1", "rep:work"]),
+        ("allocations", &["theme:1", "rep:allocations"]),
         ("needs", &["rep:needs"]),
         ("matrix", &["rep:matrix"]),
         ("teacher", &["rep:teacher", "value:t:1"]),

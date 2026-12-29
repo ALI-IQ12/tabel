@@ -35,7 +35,8 @@ impl LoadLayout {
                 width: widths.iter().sum(),
                 fixed,
                 widths,
-                rh: 38. * scale,
+                // Keep the pinned names opaque along the seams of scrolling rows.
+                rh: (38. * scale * b.scale).round() / b.scale,
                 pinned: 1,
                 compact: false,
                 merged: false,
@@ -277,7 +278,7 @@ const INFO_HEIGHT: f32 = 77.;
 #[derive(Default)]
 pub(crate) struct Previews {
     key: Option<(f32, f32, bool)>,
-    images: [Option<tiny_skia::Pixmap>; 6],
+    images: [Option<tiny_skia::Pixmap>; TYPES.len()],
     sample: Option<(f32, f32, tiny_skia::Pixmap)>,
 }
 impl Previews {
@@ -416,7 +417,7 @@ impl Native {
         b.hit(refresh, "reload");
         let cols = columns(w);
         let cw = (w - 28. + 10.) / cols as f32 - 10.;
-        let subs = [
+        let subs: [String; TYPES.len()] = [
             ar(format!(
                 "{} صفوف · {} حصة",
                 a.classes.len(),
@@ -424,14 +425,14 @@ impl Native {
             )),
             ar(format!("{} جداول للمعلمين", a.teachers.len())),
             ar(format!("{} جداول للشعب", a.classes.len())),
-            "الموزع والمتبقي وفراغات\nالمعلمين".into(),
+            "عدد الحصص حسب المادة\nوالصف لكل معلّم".into(),
             "المطلوب والموزع والمتبقي".into(),
             "الحصص الأسبوعية والمجاميع".into(),
         ];
         let mut previews = self.previews.borrow_mut();
         previews.adapt(b);
         let mut y = GALLERY_START - self.y;
-        for i in 0..6 {
+        for (i, subtitle) in subs.iter().enumerate() {
             let r = R(
                 w - 14. - cw - (i % cols) as f32 * (cw + 10.),
                 y,
@@ -439,21 +440,12 @@ impl Native {
                 if i == 3 { 201. } else { 184. },
             );
             if b.visible(r) {
-                tile(b, r, i, &subs[i], &mut previews)
+                tile(b, r, i, subtitle, &mut previews)
             }
             if (i + 1) % cols == 0 {
                 y += row_height(i + 1 - cols, cols);
             }
         }
-        b.row(
-            R(14., y, w - 28., 78.),
-            GLYPHS[3],
-            1,
-            TYPES[6].1,
-            "تفصيل الحصص حسب المعلّم والمادة والصف",
-            "rep:allocations",
-        );
-        y += 89.;
         for (icon, t, sub, cmd) in [
             (
                 0xe610,
@@ -500,7 +492,7 @@ impl Native {
             74. - self.y
         };
         let ready = match kind {
-            "teacher" | "work" | "allocations" => !a.teachers.is_empty(),
+            "teacher" | "allocations" => !a.teachers.is_empty(),
             "needs" | "matrix" => !a.classes.is_empty() && !a.subjects.is_empty(),
             _ => !a.classes.is_empty(),
         };
@@ -517,7 +509,7 @@ impl Native {
                 0,
                 "أكمل إعداد الجدول",
                 match kind {
-                    "teacher" | "work" | "allocations" => "أضف معلّمًا لعرض هذا التقرير",
+                    "teacher" | "allocations" => "أضف معلّمًا لعرض هذا التقرير",
                     "needs" | "matrix" => "أضف الصفوف والمواد ثم حدّد النصاب",
                     _ => "أضف صفًا لعرض هذا الجدول",
                 },
@@ -658,7 +650,8 @@ impl Native {
                     wide = wide.max(*size + 56.);
                     b.px.draw_pixmap(
                         (28. * b.scale) as i32,
-                        (u * b.scale) as i32,
+                        // Match the pixel row on either side of the cached scroll strip.
+                        (u * b.scale + 0.5).floor() as i32,
                         px.as_ref(),
                         &PixmapPaint::default(),
                         Transform::identity(),
