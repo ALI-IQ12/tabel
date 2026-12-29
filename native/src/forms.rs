@@ -206,12 +206,26 @@ impl Native {
                     put(f, format!("end{p}"), stamp(z))
                 }
             }
+            "edit-template" => {
+                if let Some(title) = app.db.empty_template(i) {
+                    put(f, "name", title);
+                }
+            }
             "gradeform" | "newsection" => {
                 let groups = a.grade_groups();
                 let group = groups.iter().find(|(_, members)| members.contains(&i));
                 if let Some((name, sections)) = group {
                     put(f, "name", name);
-                    put(f, "stage", &a.classes[i].stage);
+                    let stage = a.classes[i].stage.trim();
+                    put(
+                        f,
+                        "stage",
+                        if stage.is_empty() {
+                            app.db.stage().label()
+                        } else {
+                            stage
+                        },
+                    );
                     if k == "gradeform" {
                         for (index, &c) in sections.iter().enumerate() {
                             let division = reports::grade(&a.classes[c].name).1;
@@ -220,6 +234,20 @@ impl Native {
                                 format!("division{index}"),
                                 if division.is_empty() { "أ" } else { division },
                             );
+                        }
+                    } else {
+                        let free = "أبجدهوزحطيكلمنسعفصقرشتثخذضظغ"
+                            .chars()
+                            .map(|ch| ch.to_string())
+                            .find(|next| {
+                                sections.iter().all(|&c| {
+                                    let label = reports::grade(&a.classes[c].name).1;
+                                    review::normalize(if label.is_empty() { "أ" } else { label })
+                                        != review::normalize(next)
+                                })
+                            });
+                        if let Some(label) = free {
+                            put(f, "division0", label);
                         }
                     }
                 } else {
@@ -412,7 +440,8 @@ impl Native {
             "gradeform" if f.contains_key("template") => "إضافة شعبة",
             "newsection" => "إضافة شعبة",
             "gradeform" if i == usize::MAX => "إضافة صف",
-            "gradeform" => "تعديل الصف والشعبة",
+            "gradeform" | "edit-template" => "تعديل الصف",
+            "confirm" if id.starts_with("remove-grade:") => "حذف الصف",
             "class" => "الصف والشعبة",
             "subject" => "بيانات المادة",
             "teacher" if i == usize::MAX => "إضافة معلم",
@@ -693,15 +722,16 @@ impl Native {
                     button(b, y, "حفظ", "submit", true);
                     button(b, y, "استعادة الألوان", "resetlook", false)
                 }
+                "edit-template" => {
+                    label(b, y, &format!("المرحلة · {}", app.db.stage().label()));
+                    input(b, y, f, "name", "اسم الصف");
+                    button(b, y, "حفظ", "submit", true);
+                }
                 "gradeform" | "newsection" => {
                     if k == "newsection" || f.contains_key("template") {
                         label(b, y, &format!("الصف · {}", field(f, "name")));
                     } else {
-                        if i == usize::MAX {
-                            label(b, y, &format!("المرحلة · {}", field(f, "stage")));
-                        } else {
-                            input(b, y, f, "stage", "المرحلة");
-                        }
+                        label(b, y, &format!("المرحلة · {}", field(f, "stage")));
                         input(b, y, f, "name", "اسم الصف");
                     }
                     let count = if k == "newsection" {
@@ -797,6 +827,32 @@ impl Native {
                         button(b, y, "استعادة النسخة", "applyimport", true);
                         button(b, y, "إلغاء", "close", false)
                     }
+                }
+                "confirm" if id.starts_with("remove-grade:") => {
+                    if let Some(row) = app.db.deletion_target(id) {
+                        label(b, y, &format!("{} · {}", app.db.stage().label(), row.title));
+                        let lessons = a.lessons.iter().filter(|l| row.members.contains(&l.c));
+                        let blocked = lessons.clone().any(|l| l.lock);
+                        if blocked {
+                            note(
+                                b,
+                                y,
+                                "يحتوي الصف على حصص مثبّتة. حرّر تثبيتها قبل حذف الصف وشُعبه.",
+                            );
+                        } else {
+                            if row.members.is_empty() {
+                                note(
+                                    b,
+                                    y,
+                                    "هل تريد حذف هذا الصف من قائمة المرحلة؟ لم تُضف له أي شعبة.",
+                                );
+                            } else {
+                                note(b, y, &ar(format!("سيُحذف الصف بكل شُعبه وحصصه من الجدول الحالي. عدد الشُّعب {}، وعدد الحصص الموزّعة {}. ستبقى النسخ المؤرشفة محفوظة.", row.members.len(), lessons.count())));
+                            }
+                            button(b, y, "تأكيد حذف الصف", id, true);
+                        }
+                    }
+                    button(b, y, "إلغاء", "close", false);
                 }
                 "confirm" => {
                     if let Some(version) = id

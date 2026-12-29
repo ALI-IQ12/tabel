@@ -22,9 +22,19 @@ pub const STAGES: [Stage; 4] = [
     Stage::Secondary,
 ];
 
+/// Only overrides are stored. A removed suggestion must not come back after
+/// the last section is deleted, nor hide a real class in a restored timetable.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct TemplateChange {
+    stage: Stage,
+    slot: usize,
+    title: Option<String>,
+}
+
 pub(crate) struct GradeRow<'a> {
     pub title: &'a str,
     pub members: Vec<usize>,
+    // Keep the original position even when this grade now has real sections.
     pub template: Option<usize>,
 }
 
@@ -71,7 +81,8 @@ impl Stage {
             .unwrap_or(Self::Primary)
     }
     pub(crate) fn same_grade(self, a: &str, b: &str) -> bool {
-        a == b || self.slot(a).is_some_and(|j| self.slot(b) == Some(j))
+        normalize(grade(a).0) == normalize(grade(b).0)
+            || self.slot(a).is_some_and(|j| self.slot(b) == Some(j))
     }
     fn slot(self, title: &str) -> Option<usize> {
         let value = normalize(grade(title).0);
@@ -101,30 +112,96 @@ impl Store {
             .templates()
             .iter()
             .enumerate()
-            .map(|(i, &title)| GradeRow {
-                title,
-                members: vec![],
-                template: Some(i),
+            .filter_map(|(i, &original)| {
+                let change = self
+                    .grade_templates
+                    .iter()
+                    .find(|c| c.stage == stage && c.slot == i);
+                let title = match change {
+                    Some(c) => c.title.as_deref()?,
+                    None => original,
+                };
+                Some(GradeRow {
+                    title,
+                    members: vec![],
+                    template: Some(i),
+                })
             })
             .collect();
         for (title, members) in self.school.grade_groups() {
-            let class = &self.school.classes[members[0]];
-            if Stage::of(class) != stage {
+            if Stage::of(&self.school.classes[members[0]]) != stage {
                 continue;
             }
-            if let Some(slot) = stage.slot(title) {
-                if result[slot].members.is_empty() {
-                    result[slot].members = members;
-                    result[slot].template = None;
-                    continue;
-                }
+            if let Some(row) = result.iter_mut().find(|r| {
+                r.template.is_some() && r.members.is_empty() && stage.same_grade(r.title, title)
+            }) {
+                row.members = members;
+            } else {
+                result.push(GradeRow {
+                    title,
+                    members,
+                    template: None,
+                });
             }
-            result.push(GradeRow {
-                title,
-                members,
-                template: None,
-            });
         }
         result
+    }
+
+    pub(crate) fn empty_template(&self, index: usize) -> Option<&str> {
+        self.grade_rows()
+            .into_iter()
+            .find(|row| row.template == Some(index) && row.members.is_empty())
+            .map(|row| row.title)
+    }
+
+    pub(crate) fn set_template(&mut self, stage: Stage, slot: usize, title: Option<String>) {
+        self.grade_templates
+            .retain(|c| c.stage != stage || c.slot != slot);
+        if title.as_deref() != stage.templates().get(slot).copied() {
+            self.grade_templates
+                .push(TemplateChange { stage, slot, title });
+        }
+    }
+
+    pub(crate) fn deletion_target(&self, action: &str) -> Option<GradeRow<'_>> {
+        let key = action.strip_prefix("remove-grade:")?;
+        self.grade_rows().into_iter().find(|row| row.key() == key)
+    }
+
+    pub(crate) fn remove_grade(&mut self, action: &str) -> Result<(), String> {
+        let stage = self.stage();
+        let row = self.deletion_target(action).ok_or("اختر الصف مجددًا")?;
+        let slot = row.template;
+        let ids = row.members;
+        if self
+            .school
+            .lessons
+            .iter()
+            .any(|l| l.lock && ids.contains(&l.c))
+        {
+            return Err("لم يُحذف الصف. حرّر الحصص المثبّتة في شُعبه أولًا.".into());
+        }
+        // grade_groups returns ascending indices. Remove backwards so each
+        // remaining index still addresses the original section.
+        for id in ids.into_iter().rev() {
+            self.school.remove("class", id)?;
+        }
+        if let Some(i) = slot {
+            self.set_template(stage, i, None);
+        }
+        self.selected_stage = Some(stage);
+        Ok(())
+    }
+}
+
+impl GradeRow<'_> {
+    pub(crate) fn key(&self) -> String {
+        match self.members.first() {
+            Some(id) => format!("class:{id}"),
+            None => format!(
+                "template:{}",
+                self.template.expect("empty grade has a template")
+            ),
+        }
     }
 }

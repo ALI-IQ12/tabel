@@ -1617,6 +1617,8 @@ impl Native {
             }
             let sections = groups.iter().map(|g| g.members.len()).sum::<usize>();
             let summary = match (groups.len(), sections) {
+                (1, 0) => "صف دراسي واحد".to_owned(),
+                (2, 0) => "صفّان دراسيان".to_owned(),
                 (n, 0) => format!("{n} صفوف دراسية"),
                 (1, n) => format!("صف واحد · {n} شعبة"),
                 (2, n) => format!("صفّان · {n} شعبة"),
@@ -1646,7 +1648,7 @@ impl Native {
             let before = *y;
             for row in groups {
                 let grade = row.title;
-                let ids = row.members;
+                let ids = &row.members;
                 if !query.is_empty()
                     && !review::normalize(grade).contains(&query)
                     && !ids
@@ -1655,41 +1657,84 @@ impl Native {
                 {
                     continue;
                 }
-                if let Some(index) = row.template {
-                    b.row(
-                        R(14., *y, w - 28., 79.),
-                        GLYPHS[4],
-                        3,
-                        grade,
-                        "إضافة شعبة",
-                        format!("template:{index}"),
+                let top = *y;
+                let card = R(14., top, w - 28., 130.);
+                b.card(card);
+                let (fg, bg) = b.tone(3);
+                let ico = R(w - 71., top + 13., 44., 44.);
+                b.fill(ico, 13., bg);
+                b.icon(ico, GLYPHS[4], 21., fg);
+                b.rt(R(45., top + 10., w - 127., 27.), grade, 16., b.ink, true);
+                let open = ids.first().is_some_and(|id| {
+                    self.form.contains_key(&format!("group{id}")) || !query.is_empty()
+                });
+                let (add, edit, info) = if let Some(&id) = ids.first() {
+                    let total = ids
+                        .iter()
+                        .map(|&i| a.classes[i].goals.iter().sum::<usize>())
+                        .sum::<usize>();
+                    let info = ar(format!("{} شعبة · {} حصة", ids.len(), total));
+                    b.icon(
+                        R(22., top + 11., 26., 44.),
+                        if open { 0xe074 } else { 0xe071 },
+                        16.,
+                        b.muted,
                     );
-                    *y += 88.;
-                    continue;
+                    b.hit(R(14., top, w - 28., 67.), format!("flip:group{id}"));
+                    (
+                        format!("open:newsection:{id}"),
+                        format!("open:gradeform:{id}"),
+                        info,
+                    )
+                } else {
+                    let index = row.template.expect("empty grade has a template");
+                    (
+                        format!("template:{index}"),
+                        format!("open:edit-template:{index}"),
+                        "لم تُضَف شعب بعد".into(),
+                    )
+                };
+                b.rt(R(45., top + 37., w - 127., 22.), &info, 13., b.muted, false);
+                let unit = (w - 64.) / 3.;
+                for (j, (title, action, color)) in [
+                    ("إضافة شعبة", add, b.accent),
+                    ("تعديل الصف", edit, b.ink),
+                    (
+                        "حذف الصف",
+                        format!("open:confirm:remove-grade:{}", row.key()),
+                        if b.dark { 0xff9b9b } else { 0xb32943 },
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let r = R(
+                        w - 26. - unit - (unit + 6.) * j as f32,
+                        top + 73.,
+                        unit,
+                        45.,
+                    );
+                    b.fill(
+                        r,
+                        12.,
+                        mix(
+                            b.surface,
+                            color,
+                            if b.dark {
+                                16
+                            } else if j == 1 {
+                                5
+                            } else {
+                                9
+                            },
+                        ),
+                    );
+                    b.mid(r.pad(3.), title, 13., color, true);
+                    b.hit(r, action);
                 }
-                let id = ids[0];
-                let open = self.form.contains_key(&format!("group{id}")) || !query.is_empty();
-                let stage = &a.classes[id].stage;
-                let total = ids
-                    .iter()
-                    .map(|&i| a.classes[i].goals.iter().sum::<usize>())
-                    .sum::<usize>();
-                let info = ar(format!("{} شعبة · {} حصة", ids.len(), total));
-                b.row(
-                    R(14., *y, w - 28., 79.),
-                    GLYPHS[4],
-                    3,
-                    grade,
-                    &if stage.is_empty() {
-                        info
-                    } else {
-                        format!("{stage} · {info}")
-                    },
-                    format!("flip:group{id}"),
-                );
-                *y += 88.;
+                *y += 142.;
                 if open {
-                    for i in ids {
+                    for &i in ids {
                         let cl = &a.classes[i];
                         b.row(
                             R(22., *y, w - 44., 74.),
@@ -1701,20 +1746,6 @@ impl Native {
                         );
                         *y += 83.;
                     }
-                    let half = (w - 52.) / 2.;
-                    b.btn(
-                        R(22., *y, half, 46.),
-                        "تعديل الصف",
-                        format!("open:gradeform:{id}"),
-                        false,
-                    );
-                    b.btn(
-                        R(30. + half, *y, half, 46.),
-                        "+ إضافة شعبة",
-                        format!("open:newsection:{id}"),
-                        true,
-                    );
-                    *y += 60.;
                 }
             }
             if *y == before {

@@ -137,6 +137,8 @@ pub struct Version {
 pub struct Store {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_stage: Option<crate::stages::Stage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grade_templates: Vec<crate::stages::TemplateChange>,
     #[serde(default)]
     pub report: crate::reports::Options,
     pub format: String,
@@ -223,6 +225,7 @@ impl Default for Store {
         Self {
             format: "jadwali_rust_1".into(),
             selected_stage: None,
+            grade_templates: vec![],
             report: Default::default(),
             school: School::empty(),
             versions: vec![],

@@ -1584,6 +1584,44 @@ impl App {
                 a.times = times;
                 "حُفظ توقيت الحصص"
             }
+            "edit-template" => {
+                let index = par(1).parse::<usize>().map_err(|_| "اختر الصف مجددًا")?;
+                if self.page != "classes"
+                    || self.modal != e.act
+                    || self.db.empty_template(index).is_none()
+                {
+                    return Err("اختر الصف مجددًا".into());
+                }
+                if reports::grade(&name).0.is_empty() || name.contains(['·', '/']) {
+                    return Err("اكتب اسم الصف دون فواصل.".into());
+                }
+                let stage = self.db.stage();
+                if self
+                    .db
+                    .grade_rows()
+                    .iter()
+                    .any(|row| row.template != Some(index) && stage.same_grade(row.title, &name))
+                {
+                    return Err("يوجد صف بهذا الاسم في المرحلة نفسها.".into());
+                }
+                next.set_template(stage, index, Some(name));
+                self.commit(next, "حُفظ اسم الصف");
+                return Ok(());
+            }
+            "remove-grade" => {
+                if self.page != "classes" || self.modal != format!("confirm:{}", e.act) {
+                    return Err("اختر الصف مجددًا قبل تأكيد الحذف.".into());
+                }
+                next.remove_grade(&e.act)?;
+                if !next.school.verify() {
+                    return Err("تعذّر حذف الصف. لم تتغيّر البيانات.".into());
+                }
+                if next.school != *self.a() {
+                    next.school.approved = false;
+                }
+                self.commit(next, "حُذف الصف. يمكنك التراجع من إعداد الجدول.");
+                return Ok(());
+            }
             "gradeform" | "newsection" | "class" => {
                 let grade_form = par(0) == "gradeform";
                 let adding_section = par(0) == "newsection";
@@ -1601,7 +1639,7 @@ impl App {
                 } else if grade_form && stage.is_empty() {
                     return Err("اختر المرحلة".into());
                 }
-                if !is_legacy && (grade.is_empty() || grade.contains(['·', '/'])) {
+                if !is_legacy && (grade.is_empty() || name.contains(['·', '/'])) {
                     return Err("اكتب اسم الصف دون فواصل.".into());
                 }
                 let section = |idx| -> Result<String, String> {
@@ -1626,6 +1664,17 @@ impl App {
                         return Err("هذا الصف موجود. استخدم إضافة شعبة.".into());
                     }
                     if !ids.is_empty() {
+                        let current_stage = self.db.stage();
+                        let rows = self.db.grade_rows();
+                        let binding = rows
+                            .iter()
+                            .find(|r| r.members.contains(&i))
+                            .and_then(|r| r.template.map(|slot| (slot, r.title)));
+                        if rows.iter().any(|row| {
+                            !row.members.contains(&i) && current_stage.same_grade(row.title, grade)
+                        }) {
+                            return Err("يوجد صف بهذا الاسم في المرحلة نفسها.".into());
+                        }
                         let mut names = std::collections::HashSet::new();
                         for (idx, &c) in ids.iter().enumerate() {
                             let next_name = section(idx)?;
@@ -1637,6 +1686,14 @@ impl App {
                         }
                         if a != self.a() {
                             a.approved = false;
+                        }
+                        if let Some((slot, current)) = binding {
+                            let target = stages::Stage::of(&a.classes[i]);
+                            if current_stage != target {
+                                next.set_template(current_stage, slot, None);
+                            } else if reports::grade(current).0 != grade {
+                                next.set_template(current_stage, slot, Some(name));
+                            }
                         }
                         self.commit(next, "حُفظ الصف وشعبه");
                         return Ok(());
@@ -2787,6 +2844,142 @@ mod engine_tests {
     }
 
     #[test]
+    fn grade_buttons_work_before_first_section_persist_and_undo() {
+        let mut ui = Native::new("");
+        let mut fonts = render::Fonts::default();
+        ui.dispatch("nav:setup");
+        press(&mut ui, &mut fonts, "stage:1");
+        press(&mut ui, &mut fonts, "nav:classes");
+        press(&mut ui, &mut fonts, "open:edit-template:0");
+        press(&mut ui, &mut fonts, "edit:name");
+        ui.finish_edit(Some("الثاني متوسط"));
+        press(&mut ui, &mut fonts, "submit");
+        assert_eq!(ui.app.modal, "edit-template:0");
+        ui.dispatch("set:name:الأول المسائي");
+        press(&mut ui, &mut fonts, "submit");
+        assert!(ui.app.a().classes.is_empty());
+        let mut ui = Native::new(&ui.snapshot());
+        assert_eq!(ui.app.db.empty_template(0), Some("الأول المسائي"));
+        ui.dispatch("nav:classes");
+        let before = ui.snapshot();
+        let cmd = "remove-grade:template:1";
+        ui.dispatch(cmd);
+        assert_eq!(ui.snapshot(), before);
+        press(&mut ui, &mut fonts, "open:confirm:remove-grade:template:1");
+        press(&mut ui, &mut fonts, "close");
+        assert_eq!(ui.snapshot(), before);
+        press(&mut ui, &mut fonts, "open:confirm:remove-grade:template:1");
+        press(&mut ui, &mut fonts, cmd);
+        assert_eq!(ui.app.db.grade_rows().len(), 2);
+        assert!(ui.app.db.empty_template(1).is_none());
+        ui.dispatch("undo");
+        assert_eq!(ui.snapshot(), before);
+        ui.dispatch("redo");
+        let mut ui = Native::new(&ui.snapshot());
+        ui.dispatch("nav:classes");
+        press(&mut ui, &mut fonts, "template:0");
+        assert_eq!(field(&ui.form, "name"), "الأول المسائي");
+        press(&mut ui, &mut fonts, "submit");
+        assert_eq!(ui.app.db.grade_rows()[0].members, [0]);
+        assert_eq!(ui.app.db.grade_rows().len(), 2);
+        ui.dispatch("nav:setup");
+        press(&mut ui, &mut fonts, "stage:0");
+        assert_eq!(ui.app.db.grade_rows().len(), 6);
+        assert_eq!(ui.app.db.empty_template(0), Some("الأول الابتدائي"));
+    }
+
+    #[test]
+    fn all_four_stages_offer_section_edit_and_delete_without_expanding() {
+        let mut fonts = render::Fonts::default();
+        for stage in 0..4 {
+            let mut ui = Native::new("");
+            ui.dispatch("nav:setup");
+            press(&mut ui, &mut fonts, &format!("stage:{stage}"));
+            press(&mut ui, &mut fonts, "nav:classes");
+            if stage < 2 {
+                press(&mut ui, &mut fonts, "template:0");
+            } else {
+                press(&mut ui, &mut fonts, "open:gradeform:new");
+                ui.dispatch("set:name:الرابع العلمي");
+            }
+            press(&mut ui, &mut fonts, "submit");
+            let rows = ui.app.db.grade_rows().len();
+            press(&mut ui, &mut fonts, "open:newsection:0");
+            assert_eq!(field(&ui.form, "division0"), "ب");
+            press(&mut ui, &mut fonts, "submit");
+            press(&mut ui, &mut fonts, "open:gradeform:0");
+            ui.dispatch("set:name:الصف التجريبي");
+            press(&mut ui, &mut fonts, "submit");
+            assert_eq!(ui.app.db.grade_rows().len(), rows);
+            assert_eq!(ui.app.db.grade_rows()[0].members, [0, 1]);
+            assert_eq!(ui.app.a().classes[1].name, "التجريبي / ب");
+            let before = ui.snapshot();
+            press(&mut ui, &mut fonts, "open:confirm:remove-grade:class:0");
+            press(&mut ui, &mut fonts, "remove-grade:class:0");
+            assert_eq!(ui.app.db.grade_rows().len(), rows - 1);
+            assert!(ui.app.a().classes.is_empty());
+            let restored = backup::load(&ui.snapshot()).unwrap();
+            assert_eq!(restored.grade_rows().len(), rows - 1);
+            ui.dispatch("undo");
+            assert_eq!(ui.snapshot(), before);
+        }
+    }
+
+    #[test]
+    fn grade_delete_is_atomic_reindexes_scopes_and_preserves_other_stages() {
+        let mut ui = Native::with_test_school();
+        let mut fonts = render::Fonts::default();
+        let a = &mut ui.app.db.school;
+        a.classes[3].name = "الأول / ب".into();
+        a.classes[4].name = "الأول / أ".into();
+        a.classes[4].stage = "الثانوية".into();
+        a.teachers[0].scoped = vec![
+            (16, Some(0), None),
+            (32, Some(3), None),
+            (48, Some(4), None),
+        ];
+        a.subjects[0].bans = vec![(1, Some(0), None), (1, Some(3), None), (1, Some(4), None)];
+        a.subjects[0].exceptions = vec![(1, 4, 1)];
+        a.lessons.iter_mut().for_each(|l| l.lock = l.c == 3);
+        assert!(a.lessons.iter().any(|l| l.lock));
+        ui.dispatch("nav:classes");
+        let before = ui.snapshot();
+        press(&mut ui, &mut fonts, "open:confirm:remove-grade:class:0");
+        ui.render(&mut fonts, 390., 882., 0.5);
+        assert!(!ui.hits.iter().any(|(_, k)| k == "remove-grade:class:0"));
+        ui.dispatch("remove-grade:class:0");
+        assert_eq!(ui.snapshot(), before);
+        ui.dispatch("close");
+        let a = &mut ui.app.db.school;
+        a.lessons.iter_mut().for_each(|l| l.lock = false);
+        a.approved = true;
+        let original = a.clone();
+        let before = ui.snapshot();
+        press(&mut ui, &mut fonts, "open:confirm:remove-grade:class:0");
+        press(&mut ui, &mut fonts, "remove-grade:class:0");
+        let a = ui.app.a();
+        assert_eq!(a.classes.len(), 4);
+        assert_eq!(a.classes[2], original.classes[4]);
+        assert_eq!(a.teachers[0].scoped, [(48, Some(2), None)]);
+        assert_eq!(a.subjects[0].bans, [(1, Some(2), None)]);
+        assert_eq!(a.subjects[0].exceptions, [(1, 2, 1)]);
+        assert_eq!(
+            a.lessons.len(),
+            original
+                .lessons
+                .iter()
+                .filter(|l| l.c != 0 && l.c != 3)
+                .count()
+        );
+        assert!(a.verify());
+        assert!(!a.approved);
+        assert_eq!(ui.app.db.versions[0].school, original);
+        assert!(ui.app.db.empty_template(0).is_none());
+        ui.dispatch("undo");
+        assert_eq!(ui.snapshot(), before);
+    }
+
+    #[test]
     fn stage_tabs_create_only_real_sections_and_keep_other_stages() {
         let mut ui = Native::new("");
         let mut f = render::Fonts::default();
@@ -2878,7 +3071,13 @@ mod engine_tests {
         assert!(!raw.contains("selected_stage"));
         let mut ui = Native::new(&raw);
         assert_eq!(ui.app.db.grade_rows().len(), 6);
-        assert!(ui.app.db.grade_rows().iter().all(|g| g.template.is_none()));
+        assert!(ui
+            .app
+            .db
+            .grade_rows()
+            .iter()
+            .enumerate()
+            .all(|(i, g)| g.members == [i]));
         ui.dispatch("nav:setup");
         for cmd in ["stage:1", "stage:2", "stage:3", "stage:0"] {
             ui.dispatch(cmd);

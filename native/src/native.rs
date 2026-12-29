@@ -364,16 +364,16 @@ impl Native {
         }
         match key {
             "template" if self.app.page == "classes" => {
-                let stage = self.app.db.stage();
-                let Some(&grade) = k
+                let Some(grade) = k
                     .parse::<usize>()
                     .ok()
-                    .and_then(|n| stage.templates().get(n))
+                    .and_then(|n| self.app.db.empty_template(n))
+                    .map(str::to_owned)
                 else {
                     return;
                 };
                 self.event("open:gradeform:new", "");
-                self.form.insert("name".into(), grade.into());
+                self.form.insert("name".into(), grade);
                 self.form.insert("template".into(), "1".into());
             }
             "walk" => self.walk_command(k, std::time::Instant::now()),
